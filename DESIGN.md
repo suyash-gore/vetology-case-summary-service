@@ -1,19 +1,21 @@
 # Design notes
 
-## 1. Kafka and idempotency
-**Scenario assumed:** case events (e.g. `case.finalised`) arrive on a Kafka topic and each should trigger a summary. Kafka delivers *at least once*: a consumer crash before committing its offset, or a rebalance, means the same event can arrive twice. The goal is "processed once in effect".
+## 1. Kafka trigger and idempotency
 
-- **Idempotency key.** Every event carries a stable id (or we use `clinicId + caseId + event version`). Before work starts, the consumer inserts that key into a `processed_events` table with a `UNIQUE` constraint, in the *same database transaction* as the result. A duplicate hits the constraint and is skipped.
-- **The summary is already idempotent by design.** The result is stored on the case row and `UPDATE ... WHERE summary IS NULL` means a second run can never overwrite the first; later requests read the stored value and do not call the model again (the cost and latency we most want to avoid).
-- **Order of operations.** Call the model, store result + key atomically, *then* commit the Kafka offset. If we crash in between, the redelivered event finds the stored result and finishes without a second model call.
-- **Concurrency.** Partition by `caseId` so one case's events are handled in order by one consumer; add a per-case "in progress" marker so two workers cannot both call the model.
-- **Poison messages.** Retry with backoff a few times, then send to a dead-letter topic so one bad event does not block the partition.
+When a radiologist finalizes a case, the radiology service publishes a `CaseFinalized` event containing a stable `eventId`, `clinicId`, `caseId` and `caseVersion`.
 
-## 2. Human review of AI summaries
-Summaries are assistive, not authoritative: a vet remains responsible, and prompt injection or model error can produce a well-formed but wrong summary (schema validation cannot catch that).
+Kafka provides **at-least-once delivery**, so the consumer must expect duplicates. I would make processing idempotent in the database:
 
-- **Label and attribute.** The UI shows "AI-generated, not reviewed". We already store model name, latency and tokens; we would also store the prompt version.
-- **Review states.** Add `review_status` (`unreviewed`, `approved`, `edited`, `rejected`), reviewer id and timestamp. Only approved/edited text is exported to reports or owners.
-- **Triage first.** Cases where `followUpRecommended` is true, where the findings looked like an injection attempt, or where validation failed or was retried go to the top of a review queue. Low-risk cases are sampled for periodic spot checks.
-- **Never auto-act.** A summary never changes a case status, sends messages, or triggers treatment on its own.
-- **Audit and feedback.** Keep the original model output, the reviewer's edit and the decision; reviewer edits and rejections become an evaluation set for improving prompts and spotting drift.
+1. In one transaction, insert the event into a `processed_events` inbox table with a `UNIQUE(event_id)` constraint, and create a summary job with a unique key on `(clinicId, caseId, caseVersion)`. If either key already exists, treat the duplicate as already accepted and do not enqueue another job.
+2. Commit the database transaction, then commit the Kafka offset. If the consumer crashes before the offset commit, redelivery finds the existing inbox/job records and does not create another job.
+3. A worker atomically claims each pending job so two workers cannot process the same job concurrently. It generates the summary and stores the result against the same case version, protected by a unique constraint. Retries and dead-letter handling cover transient failures and poison messages.
+
+This provides **one durable summary result per finalized case version**, even with duplicate Kafka messages. It does not guarantee that an external LLM is invoked exactly once: if the worker crashes after the LLM responds but before the result is saved, a retry may call it again. A provider-supported idempotency key can reduce that risk; the database still ensures only one result is persisted and released.
+
+## 2. Human review before owner release
+
+AI summaries are assistive, not authoritative. A well-formed response can still be clinically wrong, and prompt-injection safeguards cannot guarantee correctness.
+
+The generated summary enters a **vet review queue** labelled “AI-generated — not reviewed”. A veterinarian can review, edit, approve or reject it. Only approved or edited text is eligible to be shared with the pet owner; unreviewed or rejected text is never released. Cases with `followUpRecommended = true`, suspected prompt injection or generation/validation errors can be prioritised for review.
+
+The system records the original output, final approved text, reviewer identity, decision and timestamps, along with model and prompt versions. Summaries never independently change case status, contact owners or trigger treatment.

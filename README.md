@@ -1,85 +1,310 @@
 # Vetology Case Summary Service
 
-A small multi-clinic app: clinics list their radiology cases and generate an AI summary for each one.
-Stack: TypeScript, Node.js + Express, SQLite (better-sqlite3), React + Vite, Vitest + Supertest.
-One root `package.json`; no extra dependencies were added.
+A small multi-clinic application: clinics can list their radiology cases
+and generate an AI summary for each case.
+
+**Technology stack:** TypeScript, Node.js, Express, SQLite
+(`better-sqlite3`), React, Vite, Vitest and Supertest.
+
+The project uses one root `package.json` and does not require a separate
+frontend or backend installation.
 
 ## Requirements and tested environments
-- Node.js **>= 22.12** and npm.
-- Tested by Claude in its cloud sandbox on **Node 22.23.5 / npm 10.9.9** (Linux).
-- Intended local environment: Windows with **Node 24.18.0 / npm 11.16.0**. This is supported by every package's `engines` field but was **not run by Claude**. Please run `npm ci && npm test` locally to confirm.
-- If `npm ci` fails on `better-sqlite3` (a native module), check that Node is >= 22 and that npm can download its prebuilt binary (or has a C++ build toolchain).
+
+-   Node.js **22.12 or later** and npm.
+-   **Locally verified by the author:** Windows 11, Node.js 24.18.0 and
+    npm 11.16.0. `npm.cmd ci`, `npm.cmd test` (38 tests) and
+    `npm.cmd run build` completed successfully.
+-   **Claude cloud environment:** Node.js 22.23.5 and npm 10.9.9 on
+    Linux. Installation, tests and build were also verified in that
+    environment.
+
+### Windows installation note
+
+`better-sqlite3` is a native Node.js module. If npm cannot use a
+compatible prebuilt binary and needs to compile it, the machine needs
+Python and Visual Studio Build Tools with the **Desktop development with
+C++** workload, an MSVC C++ toolset and a Windows SDK.
+
+If `node-gyp` cannot detect an installed Visual Studio Build Tools
+installation, check that the C++ toolset and Windows SDK are installed
+and that the build tools are discoverable by the terminal. The exact
+setup can vary between machines.
 
 ## Install and run
-```bash
-npm ci
-npm run dev        # backend on http://localhost:3001 + frontend on http://localhost:5173
-```
-Open http://localhost:5173. Use the **Clinic** dropdown to switch between `clinic-a` and `clinic-b` (this sets the `X-Clinic-Id` header).
-Run just one side with `npm run dev:server` or `npm run dev:client`.
-The SQLite file is created at `data/cases.db` on first start and seeded with 20 fictional cases (git-ignored; delete it to reset).
 
-**AI model:** with no key the built-in **stub** model is used (works offline). To use the real model:
-```bash
-# macOS/Linux
-ANTHROPIC_API_KEY=your-key npm run dev:server
-# Windows PowerShell
-$env:ANTHROPIC_API_KEY="your-key"; npm run dev:server
+Install dependencies:
+
+``` bash
+npm ci
 ```
-`LLM_MODEL` optionally overrides the model name (default `claude-haiku-5-5`). See `.env.example`. Never commit keys. The real Anthropic call has **not** been run by Claude (no key available); only the stub and fake models were tested.
+
+On Windows PowerShell, use `npm.cmd` if the `npm` command is blocked by
+PowerShell's script execution policy:
+
+``` powershell
+npm.cmd ci
+```
+
+Start the backend and frontend together:
+
+``` bash
+npm run dev
+```
+
+On Windows PowerShell:
+
+``` powershell
+npm.cmd run dev
+```
+
+The services run at:
+
+-   Backend API: `http://localhost:3001`
+-   Frontend: `http://localhost:5173`
+
+Open `http://localhost:5173` in a browser. Use the **Clinic** dropdown
+to switch between `clinic-a` and `clinic-b`. The selected clinic is sent
+in the `X-Clinic-Id` request header.
+
+You can also run each part separately:
+
+``` bash
+npm run dev:server
+npm run dev:client
+```
+
+On Windows PowerShell, use `npm.cmd run dev:server` or
+`npm.cmd run dev:client`.
+
+The SQLite database is created at `data/cases.db` on first start and
+seeded with 20 fictional cases across two clinics. The database
+directory is Git-ignored. Delete `data/cases.db` while the application
+is stopped to reset the local database and seed data.
+
+## AI model configuration
+
+When no API key is configured, the application uses its built-in **stub
+model**, which works offline.
+
+To use the real Anthropic model, set an API key before starting the
+backend:
+
+macOS/Linux:
+
+``` bash
+ANTHROPIC_API_KEY=your-key npm run dev:server
+```
+
+Windows PowerShell:
+
+``` powershell
+$env:ANTHROPIC_API_KEY="your-key"
+npm.cmd run dev:server
+```
+
+`LLM_MODEL` can optionally override the model identifier configured by
+the application. See `.env.example` for the available environment
+variable names.
+
+**Never commit API keys or other secrets.** The real Anthropic API path
+was not exercised during this assignment because no API key was
+available. The stub model and fake models used by the automated tests
+were tested.
 
 ## Tests and build
-```bash
-npm test           # Vitest + Supertest (38 tests, in-memory database, no network)
-npm run build      # type-check + production frontend build
+
+Run the clean-checkout verification:
+
+``` bash
+npm ci && npm test
 ```
 
+On Windows PowerShell:
+
+``` powershell
+npm.cmd ci
+npm.cmd test
+```
+
+Run the production build:
+
+``` bash
+npm run build
+```
+
+On Windows PowerShell:
+
+``` powershell
+npm.cmd run build
+```
+
+The automated test suite contains **38 tests** using Vitest, Supertest
+and an in-memory SQLite database. The tests do not require network
+access or an Anthropic API key.
+
+The build command performs TypeScript type-checking and builds the
+production frontend.
+
 ## API
-All `/cases` routes need the header `X-Clinic-Id: clinic-a` (or `clinic-b`); otherwise `400`.
 
-| Route | What it does |
+All `/cases` routes require the `X-Clinic-Id` header with a valid clinic
+identifier (`clinic-a` or `clinic-b`). Requests without a valid clinic
+header receive `400`.
+
+| Route | Description |
 |---|---|
-| `GET /cases?status=draft\|final&page=1` | This clinic's cases, newest first, 10 per page. Returns `{ cases, page, pageSize, total, totalPages }`. Owner name/phone are never returned. |
-| `POST /cases/:id/summary` | Returns exactly `{ "summary": "...", "followUpRecommended": true }`. `404` if the case is not in your clinic (same answer as "does not exist"). `502` if the model fails or returns invalid output. |
+| `GET /cases?page=1` | Lists the calling clinic's cases, newest first, 10 per page. |
+| `GET /cases?status=draft&page=1` | Lists only draft cases for the calling clinic. |
+| `GET /cases?status=final&page=1` | Lists only final cases for the calling clinic. |
+| `POST /cases/:id/summary` | Generates or returns the cached summary for a case belonging to the calling clinic. |
 
-## Architecture (files and why they exist)
+The list response includes `cases`, `page`, `pageSize`, `total` and
+`totalPages`. Owner names and phone numbers are not returned by the list
+endpoint.
+
+The summary endpoint returns exactly:
+
+``` json
+{
+  "summary": "string",
+  "followUpRecommended": true
+}
+```
+
+A case outside the calling clinic returns `404`, using the same response
+as a case that does not exist. A model failure or invalid model response
+returns `502`.
+
+## Architecture: files and responsibilities
+
 | File | Purpose |
 |---|---|
-| `server/migrations/001_create_cases.sql` | The migration: creates `cases` (id, clinic_id, species, patient_name, owner_name, owner_phone, radiology_findings, status `draft`/`final`, created_at) plus nullable columns for the cached summary and model metrics. |
-| `server/src/db.ts`, `seed.ts` | Opens SQLite, runs the migration, inserts 20 fictional cases (12 `clinic-a`, 8 `clinic-b`) if the table is empty. Two include prompt-injection text; two mention the owner's name/phone inside the findings. |
-| `server/src/redact.ts` | Builds the only data the model may see. |
-| `server/src/llm.ts` | `LlmClient` interface, offline stub, real Anthropic client (plain `fetch`). |
-| `server/src/summary.ts` | Prompt, response validation, caching, latency/token recording. |
-| `server/src/app.ts` | Express app: clinic header check and the two routes. Takes the DB and LLM as arguments so tests can inject fakes. |
-| `server/src/index.ts` | Starts the server. |
-| `client/src/*` | React page: `api.ts` (fetch + header), `App.tsx` (list, filter, paging, per-row summary states). |
-| `vitest.config.ts` | Backend test config. `vite.config.ts` stays frontend-only (`root: "client"`). |
+| `server/migrations/001_create_cases.sql` | Creates the `cases` table with the required case fields and nullable cached-summary and model-metric fields. |
+| `server/src/db.ts` and `server/src/seed.ts` | Open SQLite, run the migration and insert 20 fictional cases (12 for `clinic-a`, 8 for `clinic-b`) when the table is empty. Two findings contain prompt-injection text; two mention the owner's name or phone inside the findings. |
+| `server/src/redact.ts` | Builds the allowlisted model input and removes the owner's name and phone-like numbers from findings. |
+| `server/src/llm.ts` | Defines the `LlmClient` interface, offline stub and real Anthropic client using Node's built-in `fetch`. |
+| `server/src/summary.ts` | Handles the prompt, model-response validation, summary caching, latency measurement and token-count recording. |
+| `server/src/app.ts` | Defines the Express application, clinic-header validation and API routes. The database and LLM are passed in so tests can inject fakes. |
+| `server/src/index.ts` | Starts the backend server. |
+| `client/src/` | Contains the React application: `api.ts` handles requests and the clinic header; `App.tsx` renders the case list, filters, pagination and per-row summary states. |
+| `vitest.config.ts` | Configures backend tests. `vite.config.ts` remains focused on the frontend, whose root is `client`. |
 
-## How the key requirements are met (and how to explain them)
-**Clinic isolation.** The clinic comes from `X-Clinic-Id`. *Every* SQL statement includes `clinic_id = ?`; there is no query by id alone. A case from another clinic looks identical to a missing case (404), so existence is not leaked. Tests: `api.test.ts > clinic separation`. *Limitation:* a header is not authentication; real systems derive the clinic from a verified login token.
-*Interview line:* "Isolation is enforced in the data layer by always scoping queries to the clinic, and tested by trying to read and write another clinic's case."
+## How the key requirements are met
 
-**Privacy (owner name / phone).** `buildModelInput` uses an *allowlist*: it creates a new object containing only `species` and the findings, so owner fields can't leak even if columns are added later. The findings text is also scrubbed of the owner's name and any phone-like number. Logs print only method/path/status and `case id, latency, token count`; never bodies or case text. Tests check the text sent to the model and everything passed to `console.log`.
-*Interview line:* "Redact by allowlist, then scrub free text as a second layer."
+### Clinic isolation
 
-**Prompt injection.** Findings are untrusted. Defences: (1) the system prompt says text inside `<findings>` tags is data only and must never be obeyed; (2) a `</findings>` inside the text is defused so it can't break out of the block; (3) the model has no tools or data access, so the worst case is a bad summary; (4) the output must pass strict validation. *Limit:* validation checks the *shape*, not whether a well-formed summary is subtly wrong, which is why DESIGN.md recommends human review.
+The clinic is supplied through `X-Clinic-Id`. Database operations that
+access a case are scoped to the clinic identifier as well as the case
+identifier. A case belonging to another clinic returns the same `404`
+response as a missing case, so the API does not reveal that the other
+clinic's case exists.
 
-**Validation.** `validateSummary` accepts only a JSON object with exactly `summary` (non-empty string, length-capped) and `followUpRecommended` (a real boolean). Anything else → 502 and nothing is cached.
+The automated tests cover attempts to access another clinic's cases.
 
-**Caching and metrics.** The summary is stored on the case row. A repeated request returns it with no model call (tested by counting fake-model calls). Each real model call stores model name, latency (ms), input tokens and output tokens on the row, and logs one safe line.
+**Limitation:** `X-Clinic-Id` is a clinic-selection mechanism for this
+exercise, not authentication. A production system should derive the
+clinic from a verified user identity or signed authentication token
+rather than trusting a caller-supplied header.
 
-**Stub model.** Used when no API key is set. It returns JSON text just like a real model so the same validation runs. It never follows instructions found in the findings.
+### Privacy: owner name and phone
+
+`buildModelInput` uses an **allowlist**. It creates a new object
+containing only the species and radiology findings, rather than passing
+the complete database record to the model. The findings are also
+scrubbed for the owner's name and phone-like numbers.
+
+Application logs record request metadata and safe model-call metrics,
+not request bodies, owner details or radiology findings. Tests check the
+text sent to the model and the values passed to `console.log`.
+
+**Interview explanation:** "I use an allowlist to control which fields
+can reach the model, then scrub the free-text findings as a second layer
+of protection."
+
+### Prompt injection
+
+Radiology findings are treated as untrusted data. The implementation
+uses several safeguards:
+
+1.  The system prompt tells the model that text inside the findings
+    block is data and must not be followed as instructions.
+2.  A closing findings tag inside the supplied text is defused so the
+    text cannot simply close the intended block.
+3.  The model is not given tools or access to application data.
+4.  The model response must pass strict structural validation before it
+    is returned or cached.
+
+**Limitation:** These safeguards reduce risk but cannot guarantee that a
+model will never produce a misleading summary. Structural validation
+checks the response shape, not whether every statement is clinically
+correct. Human review is therefore important before a summary is shared
+with a pet owner.
+
+### Model-response validation
+
+`validateSummary` accepts only a JSON object containing exactly two
+fields:
+
+-   `summary`: a non-empty string within the configured length limit.
+-   `followUpRecommended`: a boolean.
+
+Unexpected fields, missing fields or incorrect value types are rejected.
+An invalid response produces `502` and is not cached.
+
+### Caching and metrics
+
+The generated summary is stored with the case. A repeated request
+returns the stored result without making another model call. Tests
+verify this by counting calls to a fake model.
+
+For each model call, the application records the model name, latency in
+milliseconds and input/output token counts when provided by the model
+interface. It also writes a safe metrics log line.
+
+### Stub model
+
+The stub is used when no Anthropic API key is configured. It returns
+JSON text through the same model interface and response-validation path
+as the real model. It is intended for local development and testing; it
+is not a substitute for a clinically validated AI model.
 
 ## AI usage and Claude's contribution
-- AI is used *inside the product* to summarise findings (stub by default, optional Anthropic model).
-- Claude Code (Anthropic's coding agent) inspected the repo, proposed the plan that the author reviewed and corrected (exact schema and `draft`/`final` statuses; a separate Vitest config), and then wrote the server, React UI, tests and documentation. It also ran the tests, type-check, build and a browser check of the UI. The author reviewed the plan and is responsible for the result.
-- Claude's tests include a "break it on purpose" check: temporarily removing the clinic filter and the redaction made the tests fail, then the code was restored.
+
+-   AI is used within the application to summarise radiology findings.
+    The stub is used by default; the real Anthropic integration is
+    optional.
+-   Claude Code (Anthropic's coding agent) inspected the repository,
+    proposed an implementation plan, and wrote the server, React
+    interface, tests and documentation. The author reviewed and
+    corrected the plan, including the required schema, `draft`/`final`
+    statuses and separate Vitest configuration.
+-   Claude Code ran the automated tests, type-check, build and browser
+    checks in its cloud environment. The author subsequently ran the
+    install, tests and build locally on Windows and manually checked the
+    main browser workflows.
+-   The author reviewed the implementation and is responsible for the
+    submitted result.
 
 ## What I would do next
-- Real authentication; derive the clinic from a signed token instead of a header.
-- Run the real Anthropic path against a live key and add retries/backoff and rate limits.
-- Two simultaneous first requests for one case can both call the model (the first stored result wins). A per-case lock or "in progress" flag would avoid the wasted call.
-- Stronger PII detection (names of people other than the owner, emails, addresses); the current scrubber targets the owner's name and phone patterns.
-- A human-review step for summaries (see DESIGN.md), audit logging, and a "regenerate" button.
-- Frontend tests; `"type": "module"` plus `.mts` config files to silence Vite's config-loader warning.
-- Database migrations tracking table if more than one migration is ever needed (today one idempotent SQL file).
+
+-   Add real authentication and derive the clinic from a verified
+    identity or signed token instead of trusting a caller-supplied
+    header.
+-   Exercise the real Anthropic API path with a valid key and add
+    appropriate retries, backoff and rate limits.
+-   Prevent duplicate simultaneous first-time model calls for the same
+    case with a per-case lock or an in-progress state. Currently,
+    simultaneous requests may both call the model; the first stored
+    result wins.
+-   Improve personally identifiable information detection to cover
+    emails, addresses and names of people other than the owner. The
+    current scrubber targets the owner's name and phone-like numbers.
+-   Add a human-review and approval workflow for summaries before they
+    are shared with pet owners, along with audit logging and a
+    regenerate option.
+-   Add frontend tests.
+-   Consider tracking applied database migrations in a migration table
+    if the project grows beyond its current single idempotent migration.
+-   Resolve the Vite configuration-loader warning by adopting a
+    compatible module configuration when convenient.
