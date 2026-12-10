@@ -1,0 +1,137 @@
+import express from "express";
+import type { NextFunction, Request, Response } from "express";
+import type { Db } from "./db";
+import type { LlmClient } from "./llm";
+import { getOrCreateSummary, SummaryError } from "./summary";
+
+const PAGE_SIZE = 10;
+
+// Row shape for the list query. Note: owner_name and owner_phone are NOT selected.
+type ListRow = {
+  id: number;
+  patient_name: string;
+  species: string;
+  status: string;
+  created_at: string;
+  summary: string | null;
+  follow_up_recommended: number | null;
+};
+
+// createApp receives the database and the LLM as arguments instead of creating them,
+// so tests can pass an in-memory database and a fake model.
+export function createApp(db: Db, llm: LlmClient) {
+  const app = express();
+  app.use(express.json());
+
+  // Safe request log: method, path, status, time. Never bodies, headers or query data.
+  app.use((req, res, next) => {
+    const started = Date.now();
+    res.on("finish", () => {
+      const path = req.originalUrl.split("?")[0]; // path only, no query string
+      console.log(`${req.method} ${path} ${res.statusCode} ${Date.now() - started}ms`);
+    });
+    next();
+  });
+
+  // Every /cases route needs the X-Clinic-Id header. The value is saved in res.locals (Express's per-request storage)
+  // and every database query below filters by it.
+  // NOTE: a header is NOT real authentication (anyone can send any value).
+  // It is the assignment's stand-in for a logged-in clinic.
+  function requireClinic(req: Request, res: Response, next: NextFunction) {
+    const clinicId = req.header("X-Clinic-Id");
+    if (!clinicId || !/^[a-z0-9-]{1,50}$/.test(clinicId)) {
+      res.status(400).json({ error: "A valid X-Clinic-Id header is required" });
+      return;
+    }
+    res.locals.clinicId = clinicId;
+    next();
+  }
+  app.use("/cases", requireClinic);
+
+  // GET /cases?status=draft|final&page=1  -> 10 per page, newest first
+  app.get("/cases", (req, res) => {
+    const clinicId = res.locals.clinicId as string;
+
+    const status = req.query.status;
+    if (status !== undefined && status !== "draft" && status !== "final") {
+      res.status(400).json({ error: "status must be 'draft' or 'final'" });
+      return;
+    }
+
+    const pageText = req.query.page === undefined ? "1" : String(req.query.page);
+    if (!/^\d+$/.test(pageText) || Number(pageText) < 1) {
+      res.status(400).json({ error: "page must be a positive whole number" });
+      return;
+    }
+    const page = Number(pageText);
+
+    // Build the WHERE part. clinic_id is ALWAYS included.
+    let where = "clinic_id = ?";
+    const params: (string | number)[] = [clinicId];
+    if (status !== undefined) {
+      where += " AND status = ?";
+      params.push(status);
+    }
+
+    const total = (
+      db.prepare(`SELECT COUNT(*) AS n FROM cases WHERE ${where}`).get(...params) as { n: number }
+    ).n;
+
+    const rows = db
+      .prepare(
+        `SELECT id, patient_name, species, status, created_at, summary, follow_up_recommended
+           FROM cases
+          WHERE ${where}
+          ORDER BY created_at DESC, id DESC
+          LIMIT ? OFFSET ?`
+      )
+      .all(...params, PAGE_SIZE, (page - 1) * PAGE_SIZE) as ListRow[];
+
+    res.json({
+      cases: rows.map((r) => ({
+        id: r.id,
+        patientName: r.patient_name,
+        species: r.species,
+        status: r.status,
+        createdAt: r.created_at,
+        summary: r.summary,
+        followUpRecommended: r.follow_up_recommended === null ? null : r.follow_up_recommended === 1
+      })),
+      page,
+      pageSize: PAGE_SIZE,
+      total,
+      totalPages: Math.max(1, Math.ceil(total / PAGE_SIZE))
+    });
+  });
+
+  // POST /cases/:id/summary -> { summary, followUpRecommended }
+  app.post("/cases/:id/summary", async (req, res) => {
+    const clinicId = res.locals.clinicId as string;
+
+    if (!/^\d+$/.test(req.params.id)) {
+      res.status(400).json({ error: "Invalid case id" });
+      return;
+    }
+
+    const result = await getOrCreateSummary(db, llm, clinicId, Number(req.params.id));
+    if (result === null) {
+      // Same answer whether the case does not exist or belongs to another clinic.
+      res.status(404).json({ error: "Case not found" });
+      return;
+    }
+    res.json(result);
+  });
+
+  // Central error handler (Express 5 forwards errors from async routes here).
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (err instanceof SummaryError) {
+      console.log(`summary failed: ${err.message}`); // messages are fixed text, no case data
+      res.status(502).json({ error: err.message });
+      return;
+    }
+    console.log("unexpected server error"); // deliberately no details
+    res.status(500).json({ error: "Internal server error" });
+  });
+
+  return app;
+}
