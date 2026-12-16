@@ -143,6 +143,16 @@ describe("GET /cases filtering, pagination and ordering", () => {
 });
 
 describe("POST /cases/:id/summary", () => {
+  it("asks the model to write a plain-language summary for the pet owner", async () => {
+    const { llm, calls } = makeFakeLlm();
+    const app = createApp(db, llm);
+    const res = await request(app).post("/cases/1/summary").set(A);
+    expect(res.status).toBe(200);
+    expect(calls[0].system).toMatch(/directly for the pet owner/i);
+    expect(calls[0].system).toMatch(/everyday words/i);
+    expect(calls[0].system).not.toMatch(/for a clinician/i);
+  });
+
   it("returns exactly { summary, followUpRecommended }", async () => {
     const app = createApp(db, makeFakeLlm().llm);
     const res = await request(app).post("/cases/1/summary").set(A);
