@@ -30,7 +30,7 @@ $env:ANTHROPIC_API_KEY="your-key"; npm run dev:server
 
 ## Tests and build
 ```bash
-npm test           # Vitest + Supertest (38 tests, in-memory database, no network)
+npm test           # Vitest + Supertest (39 tests, in-memory database, no network)
 npm run build      # type-check + production frontend build
 ```
 
@@ -68,7 +68,7 @@ All `/cases` routes need the header `X-Clinic-Id: clinic-a` (or `clinic-b`); oth
 
 **Caching and metrics.** The summary is stored on the case row. A repeated request returns it with no model call (tested by counting fake-model calls). Each real model call stores model name, latency (ms), input tokens and output tokens on the row, and logs one safe line.
 
-**Stub model.** Used when no API key is set. It returns JSON text just like a real model so the same validation runs. It never follows instructions found in the findings.
+**Stub model.** Used when no API key is set. It returns JSON text just like a real model so the same validation runs. It never follows instructions found in the findings, and its summary is a generic owner-facing placeholder that does not copy the clinical findings (an output-level test checks this).
 
 ## AI usage and Claude's contribution
 - AI is used *inside the product* to summarise findings (stub by default, optional Anthropic model).

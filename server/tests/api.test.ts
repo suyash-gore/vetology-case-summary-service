@@ -244,4 +244,28 @@ describe("stub model", () => {
     expect((await request(app).post(`/cases/${unremarkable.id}/summary`).set(h(unremarkable))).body.followUpRecommended).toBe(false);
     expect((await request(app).post(`/cases/${mass.id}/summary`).set(h(mass))).body.followUpRecommended).toBe(true);
   });
+
+  // Output-level check: looks at the summary the endpoint actually returns,
+  // not at the prompt wording.
+  it("returns a neutral owner-facing placeholder and never copies the clinical findings", async () => {
+    const app = createApp(db, stubLlm);
+    const expectedSummary =
+      "Your pet's radiograph has been received and processed. Please contact the clinic for further information.";
+    const rows = allCases();
+    const mass = rows.find((c) => /soft tissue mass/i.test(c.radiology_findings))!;
+    const unremarkable = rows.find((c) => /unremarkable/i.test(c.radiology_findings))!;
+
+    for (const [c, expectedFollowUp] of [[mass, true], [unremarkable, false]] as const) {
+      const res = await request(app).post(`/cases/${c.id}/summary`).set({ "X-Clinic-Id": c.clinic_id });
+      expect(res.status).toBe(200);
+      // The response contract is unchanged: exactly these two keys.
+      expect(Object.keys(res.body).sort()).toEqual(["followUpRecommended", "summary"]);
+      expect(res.body.followUpRecommended).toBe(expectedFollowUp);
+      expect(res.body.summary).toBe(expectedSummary);
+      // No sentence of the clinician findings may appear in the owner-facing summary.
+      for (const sentence of c.radiology_findings.split(/(?<=[.!?])\s+/)) {
+        expect(res.body.summary).not.toContain(sentence.trim());
+      }
+    }
+  });
 });
