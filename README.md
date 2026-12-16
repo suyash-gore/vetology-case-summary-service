@@ -1,7 +1,7 @@
 # Vetology Case Summary Service
 
 A small multi-clinic application: clinics can list their radiology cases
-and generate an AI summary for each case.
+and generate a plain-language AI summary intended for each pet's owner.
 
 **Technology stack:** TypeScript, Node.js, Express, SQLite
 (`better-sqlite3`), React, Vite, Vitest and Supertest.
