@@ -32,7 +32,6 @@ export const stubLlm: LlmClient = {
     // Pull the findings back out of the <findings>...</findings> block.
     const match = userMessage.match(/<findings>([\s\S]*?)<\/findings>/);
     const findings = match ? match[1] : "";
-    const species = (userMessage.match(/Species: (.*)/) || [])[1] || "animal";
 
     // Keep sentences that look like normal clinical text. At the first sentence that
     // looks like an instruction we stop reading (injected text usually continues after
@@ -44,10 +43,10 @@ export const stubLlm: LlmClient = {
     const firstBad = allSentences.findIndex((s) => INSTRUCTION_WORDS.test(s));
     const sentences = firstBad === -1 ? allSentences : allSentences.slice(0, firstBad);
 
+    // The summary is a fixed, neutral owner-facing placeholder. It never copies the
+    // clinical findings and does not state any clinical conclusion.
     const summary =
-      sentences.length > 0
-        ? `${species} radiograph summary: ${sentences.slice(0, 2).join(" ")}`
-        : `${species} radiograph: no clear clinical findings could be summarised.`;
+      "Your pet's radiograph has been received and processed. Please contact the clinic for further information.";
     // Sentences saying "no mass", "normal", "unremarkable" should not trigger follow-up.
     const concerning = sentences.filter((s) => !NEGATIONS.test(s));
     const followUpRecommended = FOLLOW_UP_WORDS.test(concerning.join(" "));
