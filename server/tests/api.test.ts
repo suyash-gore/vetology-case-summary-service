@@ -150,7 +150,7 @@ describe("POST /cases/:id/summary", () => {
     expect(res.status).toBe(200);
     expect(calls[0].system).toMatch(/directly for the pet owner/i);
     expect(calls[0].system).toMatch(/everyday words/i);
-    expect(calls[0].system).not.toMatch(/for a clinician/i);
+    expect(calls[0].system).toMatch(/not for a clinician/i);
   });
 
   it("returns exactly { summary, followUpRecommended }", async () => {
