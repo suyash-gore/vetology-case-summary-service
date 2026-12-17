@@ -1,5 +1,7 @@
 # Design notes
 
+*Scope: both sections describe proposed designs. Neither the Kafka consumer nor the human-review workflow is implemented in this repository; the application currently stores and returns each generated summary without human review.*
+
 ## 1. Kafka trigger and idempotency
 
 When a radiologist finalizes a case, the radiology service publishes a `CaseFinalized` event containing a stable `eventId`, `clinicId`, `caseId` and `caseVersion`.
