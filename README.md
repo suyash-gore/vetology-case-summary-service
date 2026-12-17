@@ -14,7 +14,7 @@ The project uses one root `package.json`; a separate frontend or backend install
 - **Author-reported local environment:** Windows 11, Node.js 24.18.0 and npm 11.16.0.
 - `npm.cmd ci` completed successfully, installing 173 packages; npm audited 174 packages and reported zero vulnerabilities.
 - The current automated suite passed **50/50 tests** locally.
-- Earlier TypeScript and production-build checks passed before the final two API regression tests were added. Rerun them against the final checkout before treating the complete verification as finished.
+- Final local verification also passed: TypeScript check, production build and `git diff --check`.
 - **Earlier Claude cloud verification (17 December 2026):** Node.js 22.23.5 and npm 10.9.9 on Linux. The earlier 40-test suite, TypeScript check and production build passed before the third-review changes.
 
 ### Windows installation note
@@ -151,7 +151,7 @@ Two tests concerning owner-facing summaries check different things:
 - **Prompt wording test:** uses a fake model and checks that the system prompt instructs the model to write directly for the pet owner in everyday language, not for a clinician. It checks the instruction text, not what a real model produces.
 - **Endpoint-level stub test:** calls `POST /cases/:id/summary` with the stub. It checks the exact response keys, the fixed placeholder, the follow-up flag produced by the stub heuristic, and that clinician findings do not appear in the owner-facing placeholder.
 
-The latest local test run passed **50/50 tests**. The TypeScript check and production build passed earlier in the review process, before the final two API regression tests were added; rerun both against the final checkout.
+**Final local verification:** The latest test run passed **50/50 tests**. The TypeScript check (`npx.cmd tsc --noEmit`), production build (`npm.cmd run build`) and Git whitespace check (`git diff --check`) also completed successfully after the final API regression tests were added.
 
 ## API
 
@@ -278,7 +278,7 @@ This is a development heuristic. It is **not clinically validated** and is not a
 
 - The application can use an Anthropic model when an API key is configured. Without a key, it uses the offline stub and returns a fixed placeholder. The real Anthropic integration has not been run against the live API.
 - Claude Code (Anthropic's coding agent) inspected the repository, proposed an implementation plan, and wrote the server, React interface, tests and documentation. The author reviewed and corrected the plan, including the required schema, `draft`/`final` statuses and separate Vitest configuration.
-- Claude Code ran automated tests, type-checking, build and browser checks in its cloud environment during earlier development. The author subsequently ran the install and current 50-test suite locally on Windows. Final TypeScript and production-build checks must be rerun after the latest API test additions.
+- Claude Code ran automated tests, type-checking, build and browser checks in its cloud environment during earlier development. The author subsequently ran the installation and final 50-test suite locally on Windows. The final TypeScript check and production build also passed locally after the last API regression tests were added.
 - The author reviewed the implementation and is responsible for the submitted result.
 
 ## Verification status and limitations
@@ -287,7 +287,8 @@ This is a development heuristic. It is **not clinically validated** and is not a
 |---|---|
 | Clinic isolation, redaction, response validation, caching, latency and token recording, pagination and status filtering | Implemented. Current automated suite: 50/50 tests passed locally. |
 | React interface (loading, error and summary states) | Implemented. Not covered by automated frontend tests; main workflows were checked manually. |
-| TypeScript check and production build | Passed earlier in the review, before the final two API regression tests were added. Rerun against the final checkout. |
+| TypeScript check and production build | Passed locally after the final API regression tests were added. |
+| Git whitespace check | `git diff --check` completed without whitespace errors. |
 | Real Anthropic API path | Implemented but never run against the live API and not covered by tests. Requires independent verification with a valid API key. |
 | `followUpRecommended` | Keyword heuristic in the stub; decided by the model when a real model is used. Not clinically validated. |
 | Quality and clinical accuracy of real-model summaries | Not evaluated. Prompt wording is tested; model output is not. |

@@ -120,7 +120,7 @@ The user completed a fresh dependency installation on Windows using `npm.cmd ci`
 - 174 packages audited.
 - Zero vulnerabilities reported by npm.
 
-The current automated suite passed **50/50 tests**:
+The final automated suite passed **50/50 tests**:
 
 | Test file | Tests passed |
 |---|---:|
@@ -132,7 +132,15 @@ The current automated suite passed **50/50 tests**:
 
 The tests exercise the stub and fake model clients. They do not exercise the live Anthropic API.
 
-The TypeScript check and production build passed earlier in the review, before the final two API regression tests were added. Those checks must be rerun against the final checkout before the service is described as fully verified. The real Anthropic API path remains untested.
+The final local verification was completed after all source and regression-test changes:
+
+- Automated tests: 50/50 passed across four test files.
+- TypeScript check (`npx.cmd tsc --noEmit`): passed.
+- Production build (`npm.cmd run build`): passed.
+- Git whitespace check (`git diff --check`): completed without whitespace errors.
+- Dependency installation (`npm.cmd ci`): completed successfully.
+
+The real Anthropic API path was not exercised because a valid API key was unavailable. It still requires independent verification with a valid key.
 
 ### Current source limitations
 
@@ -144,4 +152,15 @@ The TypeScript check and production build passed earlier in the review, before t
 - The application currently returns generated summaries without a human-review or approval step.
 - Kafka-triggered processing and the human-review workflow described in `DESIGN.md` are proposed designs, not implemented features.
 
-The local source changes and documentation updates must be reviewed and tested in the actual repository checkout before they are committed or pushed. No claim is made here that the third-review changes have been merged into `main`. The live Anthropic API path remains untested, as documented above.
+### Third-review Git status
+
+The third-review source changes and documentation updates were committed and pushed to the remote feature branch:
+
+- **Branch:** `fix/third-review-redaction-audit`
+- **Commit:** `b0189b6` — `Fix third-review redaction and validation issues`
+
+The commit includes the source fixes, regression tests and refreshed documentation.
+
+At the time of this record, the feature branch was two commits ahead of `main` and had no commits behind it. The third-review changes had not yet been merged into `main`.
+
+The live Anthropic API path remains untested, as documented above.

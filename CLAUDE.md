@@ -81,6 +81,23 @@ Implement and preserve:
 - Do not claim functionality works unless it has been tested.
 - Ensure a clean installation can run `npm ci` followed by `npm test`.
 - Do not claim the real Anthropic API works unless it has been exercised against the live service with a valid key.
+- Report test counts and verification status from actual command output rather than copying stale numbers from documentation.
+
+### Final local verification
+
+The final local verification completed successfully after all source and regression-test changes:
+
+- Automated tests: **50/50 passed** across four test files:
+  - API: 22
+  - Redaction: 10
+  - LLM: 4
+  - Response validation: 14
+- TypeScript check (`npx.cmd tsc --noEmit`): passed.
+- Production build (`npm.cmd run build`): passed.
+- Git whitespace check (`git diff --check`): passed.
+- Dependency installation (`npm.cmd ci`): completed successfully; 173 packages added, 174 packages audited and zero vulnerabilities reported.
+
+The real Anthropic API path has not been exercised against the live service with a valid API key. Automated tests use stub or fake model clients.
 
 ## 7. Documentation
 
@@ -124,13 +141,13 @@ Do not hide complexity behind unexplained abstractions.
 - The real model is instructed through `SYSTEM_PROMPT` in `server/src/summary.ts` to write plain-language owner-facing text. Only the prompt wording is tested; real-model output quality and clinical accuracy have not been evaluated.
 - The `followUpRecommended` keyword heuristic in the stub is not clinically validated. It uses whole-word negation matching so `abnormal` is not mistaken for `normal`. Do not describe it as clinically validated or expand its clinical logic without approval.
 - The real Anthropic API path has not been run with a valid key. Do not claim it works.
-- The current local test run passed **50 tests**: 22 API, 10 redaction, 4 LLM and 14 response-validation tests.
+- The final local automated test run passed **50/50 tests**: 22 API, 10 redaction, 4 LLM and 14 response-validation tests.
+- The final TypeScript check and production build passed after the last two API regression tests were added.
+- The Git whitespace check completed without errors.
 - The current redaction rules match owner names and eligible name components at whole-word boundaries. They preserve ISO `YYYY-MM-DD` dates while continuing to redact phone-like sequences. Do not claim comprehensive PII detection.
 - Case IDs, page values and calculated pagination offsets are checked for safe integer values.
 - The local backend binds to `127.0.0.1`; keep the Vite proxy on the same loopback address. This is a local exercise application, not a network deployment.
 - The current API uses a caller-supplied clinic header for clinic selection. This is not authentication.
 - Simultaneous uncached requests for the same case may both call the model; the first stored result wins.
 - Kafka-triggered processing and human review are proposals in `DESIGN.md`, not implemented features.
-- TypeScript and production-build checks passed earlier in the review, before the last two API regression tests were added. Rerun them against the final checkout before reporting final verification.
-- Report test counts and verification status from actual command output rather than copying stale numbers from documentation.
 - Documentation should state verified facts and limitations, not instructions to the reader about interview preparation.
