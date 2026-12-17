@@ -9,7 +9,7 @@ export default defineConfig({
     port: 5173,
     // Forward API calls to the Express server so the browser has no CORS problem
     proxy: {
-      "/cases": "http://localhost:3001"
+      "/cases": "http://127.0.0.1:3001"
     }
   },
   build: {

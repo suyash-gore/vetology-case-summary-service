@@ -17,12 +17,18 @@ frontend or backend installation.
 -   Node.js **22.12 or later** and npm.
 -   **Author-reported local verification:** Windows 11, Node.js 24.18.0 and
     npm 11.16.0. That run covered the initial 38-test version (`npm.cmd ci`,
-    `npm.cmd test` and `npm.cmd run build`). Two tests have since been added
-    (see [Tests and build](#tests-and-build)); this README does not record a
-    Windows run of the current 40-test suite.
--   **Claude cloud environment:** Node.js 22.23.5 and npm 10.9.9 on
-    Linux. The TypeScript check, the current 40-test suite and the
-    production build pass in that environment.
+    `npm.cmd test` and `npm.cmd run build`). Subsequent review rounds added
+    regression tests; this README does not record a Windows run of the
+    current 43-test suite.
+-   **Earlier Claude cloud verification (17 December 2026):** Node.js
+    22.23.5 and npm 10.9.9 on Linux. The then-current 40-test suite,
+    TypeScript check and production build passed before the third review
+    fixes described in `DEVELOPMENT_HISTORY.md`.
+-   **Third-review checkout:** the current source contains 43 automated
+    tests. A fresh dependency installation was attempted during this
+    review but did not complete in the available environment; therefore
+    the updated test suite, TypeScript check and production build remain
+    pending and must not be described as passing.
 
 ### Windows installation note
 
@@ -65,7 +71,7 @@ npm.cmd run dev
 
 The services run at:
 
--   Backend API: `http://localhost:3001`
+-   Backend API: `http://127.0.0.1:3001`
 -   Frontend: `http://localhost:5173`
 
 Open `http://localhost:5173` in a browser. Use the **Clinic** dropdown
@@ -81,6 +87,10 @@ npm run dev:client
 
 On Windows PowerShell, use `npm.cmd run dev:server` or
 `npm.cmd run dev:client`.
+
+The backend binds to `127.0.0.1` for local development rather than
+listening on every network interface. The Vite development proxy uses the
+same loopback address.
 
 The SQLite database is created at `data/cases.db` on first start and
 seeded with 20 fictional cases across two clinics. The database
@@ -146,12 +156,18 @@ On Windows PowerShell:
 npm.cmd run build
 ```
 
-The automated test suite contains **40 tests** (`npm test` reports 3 test
-files, 40 passed): 20 in `server/tests/api.test.ts`, 6 in
-`server/tests/redact.test.ts` and 14 in `server/tests/validate.test.ts`.
-They use Vitest, Supertest and an in-memory SQLite database with the stub
-or a fake model client, so they need no network access or Anthropic API
-key and do not exercise the real Anthropic API.
+The current source contains **43 tests** across three files: 22 in
+`server/tests/api.test.ts`, 7 in `server/tests/redact.test.ts` and 14 in
+`server/tests/validate.test.ts`. They use Vitest, Supertest and an
+in-memory SQLite database with the stub or a fake model client, so they
+need no Anthropic API key and do not exercise the real Anthropic API.
+
+The previous 40-test version passed in the Claude cloud environment on
+17 December 2026. The three-review fixes added three regression checks.
+The updated 43-test suite has not yet been run successfully in the current
+checkout because dependency installation did not complete. Run the
+commands above after a successful `npm ci` before treating the new suite
+as verified.
 
 Two tests concern owner-facing summaries, and they check different things:
 
@@ -208,7 +224,7 @@ failure or invalid model response returns `502`.
 |---|---|
 | `server/migrations/001_create_cases.sql` | Creates the `cases` table with the required case fields and nullable cached-summary and model-metric fields. |
 | `server/src/db.ts` and `server/src/seed.ts` | Open SQLite, run the migration and insert 20 fictional cases (12 for `clinic-a`, 8 for `clinic-b`) when the table is empty. Two findings contain prompt-injection text; two mention the owner's name or phone inside the findings. |
-| `server/src/redact.ts` | Builds the allowlisted model input and removes the owner's name and phone-like numbers from findings. |
+| `server/src/redact.ts` | Builds the allowlisted model input, removes owner-name matches at whole-word boundaries, preserves ISO dates, and removes the owner's phone number and other phone-like sequences from findings. |
 | `server/src/llm.ts` | Defines the `LlmClient` interface, the offline stub (fixed placeholder summary) and the real Anthropic client using Node's built-in `fetch`. |
 | `server/src/summary.ts` | Handles the prompt, model-response validation, summary caching, latency measurement and token-count recording. |
 | `server/src/app.ts` | Defines the Express application, clinic-header validation and API routes. The database and LLM are passed in so tests can inject fakes. |
@@ -259,7 +275,8 @@ rather than trusting a caller-supplied header.
 `buildModelInput` uses an **allowlist**. It creates a new object
 containing only the species and radiology findings, rather than passing
 the complete database record to the model. The findings are also
-scrubbed for the owner's name and phone-like numbers.
+scrubbed for the owner's name at whole-word boundaries and for phone-like
+numbers. ISO dates in `YYYY-MM-DD` format are preserved.
 
 Application logs record request metadata and safe model-call metrics,
 not request bodies, owner details or radiology findings. Tests check the
@@ -348,10 +365,10 @@ development and automated tests.
     findings (for example `mass`, `fracture`, `effusion`). The stub first
     finds the first sentence that looks like an instruction and discards
     that sentence and everything after it; it then ignores sentences
-    containing negations such as "no" or "normal". It is a development
-    heuristic: it is
-    **not clinically validated** and is not a substitute for veterinary
-    judgement or a validated model.
+    containing whole-word negation terms such as "no" or "normal". Whole-
+    word matching prevents "abnormal" from being mistaken for "normal".
+    It is a development heuristic: it is **not clinically validated** and
+    is not a substitute for veterinary judgement or a validated model.
 
 ## AI usage and Claude's contribution
 
@@ -377,10 +394,10 @@ development and automated tests.
 
 | Area | Status |
 |---|---|
-| Clinic isolation, redaction, response validation, caching, latency and token recording, pagination and status filtering, stub placeholder output | Implemented and covered by the automated suite (40 tests passing in the Claude cloud environment). |
+| Clinic isolation, redaction, response validation, caching, latency and token recording, pagination and status filtering, stub placeholder output | Implemented. The previous 40-test version passed in the Claude cloud environment; the current 43-test suite includes additional third-review regressions but has not yet been rerun successfully. |
 | React interface (loading, error and summary states) | Implemented. Not covered by automated tests; checked manually in a browser by Claude and by the author. |
 | Real Anthropic API path | Implemented but never run against the live API and not covered by tests. **Requires independent verification with a valid API key.** |
-| Independent reviewer verification of the latest `main` (install, run, test) | Pending. |
+| Independent reviewer verification of the latest `main` (install, run, test) | Pending. The current ZIP snapshot does not include Git metadata, and dependency installation did not complete in this review environment. |
 | `followUpRecommended` | Keyword heuristic in the stub; decided by the model when a real model is used. Not clinically validated. |
 | Quality and clinical accuracy of real-model summaries | Not evaluated. Prompt wording is tested; model output is not. |
 | Human review of summaries, Kafka-triggered processing | Proposed in `DESIGN.md`; not implemented. |

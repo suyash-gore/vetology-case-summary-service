@@ -96,3 +96,20 @@ This document intentionally distinguishes between:
 - the verification and learning work documented for the project.
 
 It does not claim that the original implementation was developed through a granular sequence of commits, nor that the real external LLM integration was validated live. The Git history remains the authoritative record of the commits that were made.
+
+## 8. Third review: redaction and final source audit
+
+A third review identified two defects in the existing privacy scrubber:
+
+- Owner-name matching used unrestricted substring replacement. With the seeded owner `Linda Cho`, the token `Cho` could be removed from the unrelated clinical word `bronchopneumonia`.
+- The generic phone-like-number expression also matched ISO dates such as `2026-12-01`.
+
+The redaction implementation was refined to match the full owner name and eligible name parts only at word boundaries, and to preserve ISO `YYYY-MM-DD` dates while continuing to redact phone-like sequences. Regression coverage was added for the `Linda Cho` / `bronchopneumonia` case, date preservation, and continued phone redaction. The seeded-data privacy assertion was also changed to check complete name tokens rather than substrings, so it tests the intended privacy behaviour without treating harmless substrings inside clinical words as leaked names.
+
+The source audit also found that the offline stub's negation expression could match `normal` inside `abnormal`. Negation terms now use whole-word matching, with a regression test confirming that an abnormal mass still sets the follow-up flag. This remains a simple keyword heuristic and is not clinically validated.
+
+The audit tightened numeric input validation so case IDs and pagination values that cannot be represented safely—including unsafe pagination offsets—return `400` rather than reaching SQLite with an unsafe numeric value. The local backend now binds explicitly to `127.0.0.1`, and the Vite proxy targets that same loopback address; the exercise server is not intended to be exposed to a network.
+
+The current source contains 43 tests: 22 API tests, 7 redaction tests and 14 response-validation tests. A previous 40-test baseline passed in the Claude cloud environment on 17 December 2026, before these third-review changes. During this review, dependency installation did not complete and the available `node_modules` was incomplete (`vitest` and required type definitions were unavailable). Consequently, the updated automated suite, TypeScript check and production build have **not** been verified in this environment. Manual source-level checks passed for all 20 seeded privacy cases, the reported owner-name substring scenario, ISO-date preservation, phone redaction, and the `abnormal`/`normal` stub distinction. These checks do not replace the full automated suite or build.
+
+The uploaded ZIP is a source snapshot and does not contain `.git` metadata. No commit SHA or Git diff can therefore be verified from this copy. The source changes and documentation updates must be reviewed and tested in the actual repository checkout before they are committed or pushed. The live Anthropic API path remains untested, as documented above.

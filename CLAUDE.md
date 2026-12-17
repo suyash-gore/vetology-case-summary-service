@@ -99,7 +99,10 @@ Do not hide complexity behind unexplained abstractions.
 ## 10. Current implementation status
 
 - Summaries are intended for pet owners. The offline stub returns a fixed neutral placeholder and must never copy clinician findings into `summary`; an endpoint-level test checks this. The real model is instructed (`SYSTEM_PROMPT` in `server/src/summary.ts`) to write plain-language owner-facing text; only that prompt wording is tested, not real-model output.
-- The `followUpRecommended` keyword heuristic in the stub is not clinically validated. Do not describe it as clinically validated and do not expand it without approval.
+- The `followUpRecommended` keyword heuristic in the stub is not clinically validated. It uses whole-word negation matching so `abnormal` is not mistaken for `normal`. Do not describe it as clinically validated or expand its clinical logic without approval.
 - The real Anthropic API path has not been run with a valid key. Do not claim it works.
+- The current source contains 43 tests (22 API, 7 redaction, 14 validation), including third-review regressions. The updated suite has not yet completed in the review environment; do not claim it passes until `npm test` actually runs successfully.
+- The third-review redaction rules match owner names only at whole-word boundaries and preserve ISO `YYYY-MM-DD` dates while continuing to redact phone-like sequences.
+- The local backend binds to `127.0.0.1`; keep the Vite proxy on the same loopback address.
 - Report the test count from actual `npm test` output rather than copying a number from documentation.
 - Documentation should state verified facts and limitations, not instructions to the reader about interview preparation.

@@ -1,6 +1,6 @@
 # Design notes
 
-*Scope: both sections describe proposed designs. Neither the Kafka consumer nor the human-review workflow is implemented in this repository; the application currently stores and returns each generated summary without human review.*
+*Scope: both sections describe proposed designs. Neither the Kafka consumer nor the human-review workflow is implemented in this repository; the application currently stores and returns each generated summary without human review. The development server binds to loopback (`127.0.0.1`) and is intended for local use, not network deployment.*
 
 ## 1. Kafka trigger and idempotency
 
