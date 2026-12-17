@@ -15,7 +15,7 @@ frontend or backend installation.
 -   **Locally verified by the author:** Windows 11, Node.js 24.18.0 and
     npm 11.16.0. The initial submission passed `npm.cmd ci`, `npm.cmd test`
     (38 tests) and `npm.cmd run build`. One owner-facing prompt regression test
-    has since been added; rerun the current suite before the interview.
+    has since been added.
 -   **Claude cloud environment:** Node.js 22.23.5 and npm 10.9.9 on
     Linux. Installation, tests and build were also verified in that
     environment.
@@ -140,7 +140,7 @@ On Windows PowerShell:
 npm.cmd run build
 ```
 
-The automated test suite now contains **39 tests** using Vitest, Supertest
+The automated test suite now contains **40 tests** using Vitest, Supertest
 and an in-memory SQLite database. The additional regression test checks that
 the model is instructed to write for the pet owner. The tests do not require
 network access or an Anthropic API key. Rerun `npm.cmd test` to verify the
