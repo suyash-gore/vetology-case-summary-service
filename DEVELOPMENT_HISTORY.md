@@ -54,16 +54,22 @@ The follow-up changes were committed separately:
 - `13a734e919dc8cbe7083f51ab06d2f6e13a8e881` — document owner-facing case summaries.
 - `64af585fdeb132ebeecf8cf4501510f7bca75965` — correct the owner-facing prompt test assertion.
 
+A later review round identified three issues, which were addressed in pull request #2 (commit `cf0fc83cdfc0fcd6c67ff68901dbcdeaa320a6c0`, merged into `main` as `a5093a961a7a29e08dc7e23905715beddc8f2f72`):
+
+- The offline stub no longer copies clinician findings into the owner-facing summary; it returns a fixed neutral placeholder.
+- An endpoint-level regression test checks the summary the application actually returns, in addition to the existing test of the prompt wording.
+- The README no longer tells readers to rerun the tests before the interview, and its test count was updated.
+
 These commits represent the subsequent refinements that were actually recorded in Git. They are not presented as a reconstruction of the original implementation process.
 
 ## 5. Verification performed
 
 The repository documentation records the following verification:
 
-- The automated test suite contains 39 tests, including a regression test checking that the system prompt explicitly directs the model to write for the pet owner using everyday language.
+- The automated test suite contained 39 tests after the owner-facing prompt refinements, including a regression test checking that the system prompt explicitly directs the model to write for the pet owner using everyday language. After pull request #2 it contains 40 tests; the count was confirmed from `npm test` output (3 test files, 40 passed).
 - The project includes a TypeScript/build verification step and a frontend production build.
 - The test setup uses an in-memory SQLite database and fake model clients, so the automated tests do not require an Anthropic API key or network access.
-- The real Anthropic API path was not exercised during the assignment because an API key was not available. The stub and fake model paths were used for local development and automated testing.
+- The real Anthropic API path was not exercised during the assignment because an API key was not available, and it still requires independent verification with a valid key. The stub and fake model paths were used for local development and automated testing. Independent reviewer verification of the latest `main` is pending.
 
 The test suite and build should always be rerun against the current checkout when independently verifying the repository.
 

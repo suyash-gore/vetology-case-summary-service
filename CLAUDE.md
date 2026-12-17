@@ -95,3 +95,11 @@ For important files and functions, explain:
 - How to explain it during an interview.
 
 Do not hide complexity behind unexplained abstractions.
+
+## 10. Current implementation status
+
+- Summaries are intended for pet owners. The offline stub returns a fixed neutral placeholder and must never copy clinician findings into `summary`; an endpoint-level test checks this. The real model is instructed (`SYSTEM_PROMPT` in `server/src/summary.ts`) to write plain-language owner-facing text; only that prompt wording is tested, not real-model output.
+- The `followUpRecommended` keyword heuristic in the stub is not clinically validated. Do not describe it as clinically validated and do not expand it without approval.
+- The real Anthropic API path has not been run with a valid key. Do not claim it works.
+- Report the test count from actual `npm test` output rather than copying a number from documentation.
+- Documentation should state verified facts and limitations, not instructions to the reader about interview preparation.

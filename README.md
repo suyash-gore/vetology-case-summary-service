@@ -2,6 +2,9 @@
 
 A small multi-clinic application: clinics can list their radiology cases
 and generate a plain-language AI summary intended for each pet's owner.
+With an Anthropic API key a model is instructed to write the summary (its
+output quality has not been evaluated); without one, the offline stub
+returns a fixed placeholder instead (see [Stub model](#stub-model)).
 
 **Technology stack:** TypeScript, Node.js, Express, SQLite
 (`better-sqlite3`), React, Vite, Vitest and Supertest.
@@ -12,13 +15,14 @@ frontend or backend installation.
 ## Requirements and tested environments
 
 -   Node.js **22.12 or later** and npm.
--   **Locally verified by the author:** Windows 11, Node.js 24.18.0 and
-    npm 11.16.0. The initial submission passed `npm.cmd ci`, `npm.cmd test`
-    (38 tests) and `npm.cmd run build`. One owner-facing prompt regression test
-    has since been added.
+-   **Author-reported local verification:** Windows 11, Node.js 24.18.0 and
+    npm 11.16.0. That run covered the initial 38-test version (`npm.cmd ci`,
+    `npm.cmd test` and `npm.cmd run build`). Two tests have since been added
+    (see [Tests and build](#tests-and-build)); this README does not record a
+    Windows run of the current 40-test suite.
 -   **Claude cloud environment:** Node.js 22.23.5 and npm 10.9.9 on
-    Linux. Installation, tests and build were also verified in that
-    environment.
+    Linux. The TypeScript check, the current 40-test suite and the
+    production build pass in that environment.
 
 ### Windows installation note
 
@@ -109,9 +113,11 @@ the application. See `.env.example` for the available environment
 variable names.
 
 **Never commit API keys or other secrets.** The real Anthropic API path
-was not exercised during this assignment because no API key was
-available. The stub model and fake models used by the automated tests
-were tested.
+(`createAnthropicLlm` in `server/src/llm.ts`) has **never been run
+against the live API** because no API key was available, and the
+automated tests do not cover it. It requires independent verification
+with a valid API key. Only the stub model and fake model clients were
+exercised.
 
 ## Tests and build
 
@@ -140,11 +146,27 @@ On Windows PowerShell:
 npm.cmd run build
 ```
 
-The automated test suite now contains **40 tests** using Vitest, Supertest
-and an in-memory SQLite database. The additional regression test checks that
-the model is instructed to write for the pet owner. The tests do not require
-network access or an Anthropic API key. Rerun `npm.cmd test` to verify the
-current post-review version.
+The automated test suite contains **40 tests** (`npm test` reports 3 test
+files, 40 passed): 20 in `server/tests/api.test.ts`, 6 in
+`server/tests/redact.test.ts` and 14 in `server/tests/validate.test.ts`.
+They use Vitest, Supertest and an in-memory SQLite database with the stub
+or a fake model client, so they need no network access or Anthropic API
+key and do not exercise the real Anthropic API.
+
+Two tests concern owner-facing summaries, and they check different things:
+
+-   **Prompt wording test** (`api.test.ts`): uses a fake model and checks
+    that the system prompt sent to the model tells it to write directly for
+    the pet owner, in everyday words, not for a clinician. It checks the
+    instruction text only, not what a real model would produce.
+-   **Endpoint-level stub test** (`api.test.ts`): calls
+    `POST /cases/:id/summary` with the stub, for one seeded case that sets
+    the follow-up flag and one that does not. It checks that the response
+    has exactly the keys `summary` and `followUpRecommended`, that
+    `summary` equals the fixed placeholder, that the flag matches the
+    stub's keyword heuristic, and that no sentence of the case's clinician
+    findings appears in the summary. It fails if the stub starts returning
+    the findings.
 
 The build command performs TypeScript type-checking and builds the
 production frontend.
@@ -176,8 +198,9 @@ The summary endpoint returns exactly:
 ```
 
 A case outside the calling clinic returns `404`, using the same response
-as a case that does not exist. A model failure or invalid model response
-returns `502`.
+as a case that does not exist. A non-numeric case id, a `status` other
+than `draft` or `final`, or an invalid `page` returns `400`. A model
+failure or invalid model response returns `502`.
 
 ## Architecture: files and responsibilities
 
@@ -186,12 +209,33 @@ returns `502`.
 | `server/migrations/001_create_cases.sql` | Creates the `cases` table with the required case fields and nullable cached-summary and model-metric fields. |
 | `server/src/db.ts` and `server/src/seed.ts` | Open SQLite, run the migration and insert 20 fictional cases (12 for `clinic-a`, 8 for `clinic-b`) when the table is empty. Two findings contain prompt-injection text; two mention the owner's name or phone inside the findings. |
 | `server/src/redact.ts` | Builds the allowlisted model input and removes the owner's name and phone-like numbers from findings. |
-| `server/src/llm.ts` | Defines the `LlmClient` interface, offline stub and real Anthropic client using Node's built-in `fetch`. |
+| `server/src/llm.ts` | Defines the `LlmClient` interface, the offline stub (fixed placeholder summary) and the real Anthropic client using Node's built-in `fetch`. |
 | `server/src/summary.ts` | Handles the prompt, model-response validation, summary caching, latency measurement and token-count recording. |
 | `server/src/app.ts` | Defines the Express application, clinic-header validation and API routes. The database and LLM are passed in so tests can inject fakes. |
 | `server/src/index.ts` | Starts the backend server. |
 | `client/src/` | Contains the React application: `api.ts` handles requests and the clinic header; `App.tsx` renders the case list, filters, pagination and per-row summary states. |
 | `vitest.config.ts` | Configures backend tests. `vite.config.ts` remains focused on the frontend, whose root is `client`. |
+
+### Summary request flow
+
+`POST /cases/:id/summary` works as follows:
+
+1.  `app.ts` checks the `X-Clinic-Id` header and the case id (`400` if
+    either is invalid).
+2.  `getOrCreateSummary` (`summary.ts`) looks the case up by id **and**
+    clinic. A missing case and another clinic's case both return `404`.
+3.  If a summary is already stored, it is returned and no model call is
+    made.
+4.  Otherwise `buildModelInput` (`redact.ts`) builds the model input:
+    species and scrubbed findings only, with any opening or closing
+    findings tag defused.
+5.  The `LlmClient` is called with the system prompt and the findings
+    block, and the call is timed.
+6.  `validateSummary` checks the response. An unusable response or a
+    failed model call returns `502` and nothing is stored.
+7.  The summary, `followUpRecommended`, model name, latency and token
+    counts are stored, one metrics log line (ids and numbers only) is
+    written, and `{ summary, followUpRecommended }` is returned.
 
 ## How the key requirements are met
 
@@ -232,11 +276,17 @@ uses several safeguards:
 
 1.  The system prompt tells the model that text inside the findings
     block is data and must not be followed as instructions.
-2.  A closing findings tag inside the supplied text is defused so the
-    text cannot simply close the intended block.
+2.  Opening or closing findings tags inside the supplied text are
+    defused so the text cannot simply close the intended block.
 3.  The model is not given tools or access to application data.
 4.  The model response must pass strict structural validation before it
     is returned or cached.
+
+Automated tests check that the seeded injection findings reach the model
+wrapped in the findings tags, that a closing tag cannot end the block
+early, that the system prompt contains the "never follow instructions"
+rule, and that the stub does not obey the injected text. They do not show
+how a real model behaves.
 
 **Limitation:** These safeguards reduce risk but cannot guarantee that a
 model will never produce a misleading summary. Structural validation
@@ -265,18 +315,52 @@ For each model call, the application records the model name, latency in
 milliseconds and input/output token counts when provided by the model
 interface. It also writes a safe metrics log line.
 
+### Owner-facing summaries
+
+Radiology findings are written for clinicians. The `summary` field is
+meant for the pet owner, so findings must not be copied into it word for
+word: they use clinical terminology and may contain observations that the
+veterinary team should explain. (Findings can also contain text the
+application does not control; see Prompt injection.)
+
+-   **Real model:** `SYSTEM_PROMPT` in `server/src/summary.ts` tells the
+    model to write 2-3 short plain-language sentences for the pet owner
+    and not to invent a diagnosis, prognosis or treatment plan. Only the
+    prompt wording is tested; the quality and accuracy of real-model output
+    have not been evaluated.
+-   **Stub:** returns a fixed neutral placeholder (below).
+-   **No human review:** the clinic interface displays the generated text
+    directly. A review step is proposed in `DESIGN.md` but not implemented.
+
 ### Stub model
 
-The stub is used when no Anthropic API key is configured. It returns
-JSON text through the same model interface and response-validation path
-as the real model. It is intended for local development and testing; it
-is not a substitute for a clinically validated AI model.
+The stub is used when no Anthropic API key is configured. It implements
+the same `LlmClient` interface, returns JSON text and goes through the
+same response-validation path as the real model. It is intended for local
+development and automated tests.
+
+-   `summary` is always the fixed placeholder: "Your pet's radiograph has
+    been received and processed. Please contact the clinic for further
+    information." It does not use or copy the findings, so in offline
+    mode every case shows the same sentence and no case-specific
+    information.
+-   `followUpRecommended` comes from a simple keyword heuristic over the
+    findings (for example `mass`, `fracture`, `effusion`). The stub first
+    finds the first sentence that looks like an instruction and discards
+    that sentence and everything after it; it then ignores sentences
+    containing negations such as "no" or "normal". It is a development
+    heuristic: it is
+    **not clinically validated** and is not a substitute for veterinary
+    judgement or a validated model.
 
 ## AI usage and Claude's contribution
 
--   AI is used within the application to summarise radiology findings.
-    The stub is used by default; the real Anthropic integration is
-    optional.
+-   When an Anthropic API key is configured, a model is used within the
+    application and is instructed to write plain-language summaries of
+    radiology findings; the quality of its output has not been evaluated.
+    Without a key, the offline stub is used and returns a fixed
+    placeholder. The real Anthropic integration is optional and has not
+    been run against the live API.
 -   Claude Code (Anthropic's coding agent) inspected the repository,
     proposed an implementation plan, and wrote the server, React
     interface, tests and documentation. The author reviewed and
@@ -288,6 +372,18 @@ is not a substitute for a clinically validated AI model.
     main browser workflows.
 -   The author reviewed the implementation and is responsible for the
     submitted result.
+
+## Verification status and limitations
+
+| Area | Status |
+|---|---|
+| Clinic isolation, redaction, response validation, caching, latency and token recording, pagination and status filtering, stub placeholder output | Implemented and covered by the automated suite (40 tests passing in the Claude cloud environment). |
+| React interface (loading, error and summary states) | Implemented. Not covered by automated tests; checked manually in a browser by Claude and by the author. |
+| Real Anthropic API path | Implemented but never run against the live API and not covered by tests. **Requires independent verification with a valid API key.** |
+| Independent reviewer verification of the latest `main` (install, run, test) | Pending. |
+| `followUpRecommended` | Keyword heuristic in the stub; decided by the model when a real model is used. Not clinically validated. |
+| Quality and clinical accuracy of real-model summaries | Not evaluated. Prompt wording is tested; model output is not. |
+| Human review of summaries, Kafka-triggered processing | Proposed in `DESIGN.md`; not implemented. |
 
 ## What I would do next
 
