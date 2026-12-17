@@ -1,6 +1,6 @@
 # Design notes
 
-*Scope: both sections describe proposed designs. Neither the Kafka consumer nor the human-review workflow is implemented in this repository; the application currently stores and returns each generated summary without human review. The development server binds to loopback (`127.0.0.1`) and is intended for local use, not network deployment.*
+*Scope: both sections describe proposed designs. Neither the Kafka consumer nor the human-review workflow is implemented in this repository. The application currently stores and returns each generated summary without human review. The development server binds to loopback (`127.0.0.1`) and is intended for local use, not network deployment.*
 
 ## 1. Kafka trigger and idempotency
 
@@ -18,6 +18,8 @@ This provides **one durable summary result per finalized case version**, even wi
 
 AI summaries are assistive, not authoritative. A well-formed response can still be clinically wrong, and prompt-injection safeguards cannot guarantee correctness.
 
-The generated summary enters a **vet review queue** labelled “AI-generated — not reviewed”. A veterinarian can review, edit, approve or reject it. Only approved or edited text is eligible to be shared with the pet owner; unreviewed or rejected text is never released. Cases with `followUpRecommended = true`, suspected prompt injection or generation/validation errors can be prioritised for review.
+The generated summary enters a **vet review queue** labelled "AI-generated — not reviewed". A veterinarian can review, edit, approve or reject it. Only approved or edited text is eligible to be shared with the pet owner; unreviewed or rejected text is never released. Cases with `followUpRecommended = true`, suspected prompt injection or generation/validation errors can be prioritised for review.
 
 The system records the original output, final approved text, reviewer identity, decision and timestamps, along with model and prompt versions. Summaries never independently change case status, contact owners or trigger treatment.
+
+**Implementation status:** both designs above are proposals. The current repository does not implement a Kafka consumer, summary-job queue, vet review queue, approval state or reviewer audit trail. The current application stores and returns a generated summary directly.

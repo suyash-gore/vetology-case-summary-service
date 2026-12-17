@@ -140,9 +140,33 @@ describe("GET /cases filtering, pagination and ordering", () => {
     expect((await request(app).get("/cases?page=0").set(A)).status).toBe(400);
     expect((await request(app).get("/cases?page=abc").set(A)).status).toBe(400);
   });
+
+  it("rejects unsafe page numbers and pagination offsets", async () => {
+    const app = createApp(db, makeFakeLlm().llm);
+
+    expect(
+      (await request(app).get("/cases?page=9007199254740992").set(A)).status
+    ).toBe(400);
+
+    expect(
+      (await request(app).get("/cases?page=9007199254740991").set(A)).status
+    ).toBe(400);
+  });
 });
 
 describe("POST /cases/:id/summary", () => {
+  it("rejects non-positive and unsafe case IDs before calling the model", async () => {
+    const { llm, calls } = makeFakeLlm();
+    const app = createApp(db, llm);
+
+    expect((await request(app).post("/cases/0/summary").set(A)).status).toBe(400);
+    expect(
+      (await request(app).post("/cases/9007199254740992/summary").set(A)).status
+    ).toBe(400);
+
+    expect(calls).toHaveLength(0);
+  });
+
   it("asks the model to write a plain-language summary for the pet owner", async () => {
     const { llm, calls } = makeFakeLlm();
     const app = createApp(db, llm);

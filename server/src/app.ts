@@ -33,22 +33,25 @@ export function createApp(db: Db, llm: LlmClient) {
     next();
   });
 
-  // Every /cases route needs the X-Clinic-Id header. The value is saved in res.locals (Express's per-request storage)
+  // Every /cases route needs the X-Clinic-Id header. The value is saved in res.locals
   // and every database query below filters by it.
   // NOTE: a header is NOT real authentication (anyone can send any value).
   // It is the assignment's stand-in for a logged-in clinic.
   function requireClinic(req: Request, res: Response, next: NextFunction) {
     const clinicId = req.header("X-Clinic-Id");
+
     if (!clinicId || !/^[a-z0-9-]{1,50}$/.test(clinicId)) {
       res.status(400).json({ error: "A valid X-Clinic-Id header is required" });
       return;
     }
+
     res.locals.clinicId = clinicId;
     next();
   }
+
   app.use("/cases", requireClinic);
 
-  // GET /cases?status=draft|final&page=1  -> 10 per page, newest first
+  // GET /cases?status=draft|final&page=1 -> 10 per page, newest first
   app.get("/cases", (req, res) => {
     const clinicId = res.locals.clinicId as string;
 
@@ -59,22 +62,39 @@ export function createApp(db: Db, llm: LlmClient) {
     }
 
     const pageText = req.query.page === undefined ? "1" : String(req.query.page);
-    if (!/^\d+$/.test(pageText) || Number(pageText) < 1) {
+
+    if (!/^\d+$/.test(pageText)) {
       res.status(400).json({ error: "page must be a positive whole number" });
       return;
     }
+
     const page = Number(pageText);
+
+    if (!Number.isSafeInteger(page) || page < 1) {
+      res.status(400).json({ error: "page must be a positive safe integer" });
+      return;
+    }
+
+    const offset = (page - 1) * PAGE_SIZE;
+
+    if (!Number.isSafeInteger(offset)) {
+      res.status(400).json({ error: "page produces an invalid pagination offset" });
+      return;
+    }
 
     // Build the WHERE part. clinic_id is ALWAYS included.
     let where = "clinic_id = ?";
     const params: (string | number)[] = [clinicId];
+
     if (status !== undefined) {
       where += " AND status = ?";
       params.push(status);
     }
 
     const total = (
-      db.prepare(`SELECT COUNT(*) AS n FROM cases WHERE ${where}`).get(...params) as { n: number }
+      db.prepare(`SELECT COUNT(*) AS n FROM cases WHERE ${where}`).get(...params) as {
+        n: number;
+      }
     ).n;
 
     const rows = db
@@ -85,7 +105,7 @@ export function createApp(db: Db, llm: LlmClient) {
           ORDER BY created_at DESC, id DESC
           LIMIT ? OFFSET ?`
       )
-      .all(...params, PAGE_SIZE, (page - 1) * PAGE_SIZE) as ListRow[];
+      .all(...params, PAGE_SIZE, offset) as ListRow[];
 
     res.json({
       cases: rows.map((r) => ({
@@ -95,7 +115,8 @@ export function createApp(db: Db, llm: LlmClient) {
         status: r.status,
         createdAt: r.created_at,
         summary: r.summary,
-        followUpRecommended: r.follow_up_recommended === null ? null : r.follow_up_recommended === 1
+        followUpRecommended:
+          r.follow_up_recommended === null ? null : r.follow_up_recommended === 1
       })),
       page,
       pageSize: PAGE_SIZE,
@@ -107,18 +128,28 @@ export function createApp(db: Db, llm: LlmClient) {
   // POST /cases/:id/summary -> { summary, followUpRecommended }
   app.post("/cases/:id/summary", async (req, res) => {
     const clinicId = res.locals.clinicId as string;
+    const caseIdText = req.params.id;
 
-    if (!/^\d+$/.test(req.params.id)) {
+    if (!/^\d+$/.test(caseIdText)) {
       res.status(400).json({ error: "Invalid case id" });
       return;
     }
 
-    const result = await getOrCreateSummary(db, llm, clinicId, Number(req.params.id));
+    const caseId = Number(caseIdText);
+
+    if (!Number.isSafeInteger(caseId) || caseId < 1) {
+      res.status(400).json({ error: "Invalid case id" });
+      return;
+    }
+
+    const result = await getOrCreateSummary(db, llm, clinicId, caseId);
+
     if (result === null) {
       // Same answer whether the case does not exist or belongs to another clinic.
       res.status(404).json({ error: "Case not found" });
       return;
     }
+
     res.json(result);
   });
 
@@ -129,6 +160,7 @@ export function createApp(db: Db, llm: LlmClient) {
       res.status(502).json({ error: err.message });
       return;
     }
+
     console.log("unexpected server error"); // deliberately no details
     res.status(500).json({ error: "Internal server error" });
   });

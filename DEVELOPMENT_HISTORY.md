@@ -9,24 +9,24 @@ This document explains the development approach, the reasoning behind the implem
 The work began by breaking the take-home assignment into its main responsibilities and acceptance criteria. The requirements were considered as connected parts of one service rather than as isolated coding tasks:
 
 - **Case data and persistence:** define the SQLite case structure and prepare representative fictional data for two clinics.
-- **API behaviour:** support clinic-scoped case listing, filtering, pagination, and summary generation.
-- **Privacy:** prevent owner names and phone numbers from being exposed through API responses, model input, or logs.
+- **API behaviour:** support clinic-scoped case listing, filtering, pagination and summary generation.
+- **Privacy:** prevent owner names and phone numbers from being exposed through API responses, model input or logs.
 - **Safe use of findings:** treat radiology findings as untrusted input and guard against instruction-like text embedded in that data.
-- **Summary generation:** define the model interface, an offline stub, the response contract, validation, caching, and model-call metrics.
-- **User interface:** provide a simple way to select a clinic, browse cases, and request a summary.
-- **Verification and handover:** test the key requirements and document setup, operation, design decisions, and limitations.
+- **Summary generation:** define the model interface, an offline stub, the response contract, validation, caching and model-call metrics.
+- **User interface:** provide a simple way to select a clinic, browse cases and request a summary.
+- **Verification and handover:** test the key requirements and document setup, operation, design decisions and limitations.
 
-This decomposition helped establish the intended boundaries between the database, API, privacy layer, model integration, frontend, and tests before the implementation was produced.
+This decomposition helped establish the intended boundaries between the database, API, privacy layer, model integration, frontend and tests before the implementation was produced.
 
 ## 2. Planning and implementation workflow
 
-The development used an AI-assisted, two-agent workflow for planning, technical reasoning, implementation direction, and review. The work was guided by the assignment requirements and by explicit decisions about scope and expected behaviour.
+The development used an AI-assisted, two-agent workflow for planning, technical reasoning, implementation direction and review. The work was guided by the assignment requirements and by explicit decisions about scope and expected behaviour.
 
 The requirements were considered in stages:
 
 1. Identify the functional requirements and the expected API behaviour.
-2. Identify the privacy, clinic-isolation, and prompt-injection constraints that the implementation had to preserve.
-3. Decide the main application boundaries and the responsibilities of the server, database, model interface, frontend, and tests.
+2. Identify the privacy, clinic-isolation and prompt-injection constraints that the implementation had to preserve.
+3. Decide the main application boundaries and the responsibilities of the server, database, model interface, frontend and tests.
 4. Translate those decisions into a consolidated implementation brief with the relevant technical constraints and acceptance criteria.
 5. Review the proposed implementation plan and clarify details that needed to match the assignment, including the database schema, the `draft` and `final` case statuses, and the separate Vitest configuration.
 6. Inspect and verify the resulting implementation against the requirements, then address feedback through focused follow-up changes.
@@ -35,7 +35,7 @@ The initial implementation was therefore generated from one consolidated impleme
 
 ## 3. Initial implementation and Git history
 
-The initial application implementation was produced with Claude Code. It covered the core server, database integration, model interface, React frontend, automated tests, and project documentation.
+The initial application implementation was produced with Claude Code. It covered the core server, database integration, model interface, React frontend, automated tests and project documentation.
 
 The original implementation was recorded in Git as one consolidated commit:
 
@@ -64,23 +64,23 @@ These commits represent the subsequent refinements that were actually recorded i
 
 ## 5. Verification performed
 
-The repository documentation records the following verification:
+The earlier repository verification included:
 
-- The automated test suite contained 39 tests after the owner-facing prompt refinements, including a regression test checking that the system prompt explicitly directs the model to write for the pet owner using everyday language. After pull request #2 it contains 40 tests; the count was confirmed from `npm test` output (3 test files, 40 passed).
-- The project includes a TypeScript/build verification step and a frontend production build.
-- The test setup uses an in-memory SQLite database and fake model clients, so the automated tests do not require an Anthropic API key or network access.
-- The real Anthropic API path was not exercised during the assignment because an API key was not available, and it still requires independent verification with a valid key. The stub and fake model paths were used for local development and automated testing. Independent reviewer verification of the latest `main` is pending.
+- An automated test suite with 39 tests after the owner-facing prompt refinements, including a regression test checking that the system prompt explicitly directs the model to write for the pet owner using everyday language.
+- A 40-test suite after pull request #2; the count was confirmed from `npm test` output (3 test files, 40 passed).
+- TypeScript and production-build verification in the earlier development environment.
+- Tests using an in-memory SQLite database and fake model clients, so automated tests did not require an Anthropic API key or network access.
 
-The test suite and build should always be rerun against the current checkout when independently verifying the repository.
+The real Anthropic API path was not exercised during the assignment because an API key was not available. It still requires independent verification with a valid key.
 
-## 6. Ownership, review, and technical understanding
+## 6. Ownership, review and technical understanding
 
-AI assistance was used as part of the development workflow, but the submitted repository is the result that must be understood and defended by its author. The important engineering responsibilities include understanding the requirements, checking the proposed design against them, reviewing the implementation, identifying limitations, responding to feedback, and being able to explain the code and its trade-offs.
+AI assistance was used as part of the development workflow, but the submitted repository is the result that must be understood and defended by its author. The important engineering responsibilities include understanding the requirements, checking the proposed design against them, reviewing the implementation, identifying limitations, responding to feedback and being able to explain the code and its trade-offs.
 
 The main areas prepared for technical walkthrough are:
 
-- **Summary Endpoint:** clinic-scoped case lookup, cache-hit and cache-miss behaviour, construction of model input, model invocation, response validation, persistence, metrics, and error handling.
-- **Redaction:** allowlisted model input, owner-name and phone scrubbing, delimiter defusing, and the limits of text-based redaction.
+- **Summary Endpoint:** clinic-scoped case lookup, cache-hit and cache-miss behaviour, construction of model input, model invocation, response validation, persistence, metrics and error handling.
+- **Redaction:** allowlisted model input, owner-name and phone scrubbing, delimiter defusing and the limits of text-based redaction.
 - **Testing:** how fake model clients and an in-memory database make key behaviours testable without calling an external model.
 - **Design limitations:** caller-supplied clinic headers are not authentication; prompt-injection safeguards are mitigations rather than guarantees; structural validation does not establish clinical correctness; and the real Anthropic path was not live-tested.
 
@@ -104,12 +104,44 @@ A third review identified two defects in the existing privacy scrubber:
 - Owner-name matching used unrestricted substring replacement. With the seeded owner `Linda Cho`, the token `Cho` could be removed from the unrelated clinical word `bronchopneumonia`.
 - The generic phone-like-number expression also matched ISO dates such as `2026-12-01`.
 
-The redaction implementation was refined to match the full owner name and eligible name parts only at word boundaries, and to preserve ISO `YYYY-MM-DD` dates while continuing to redact phone-like sequences. Regression coverage was added for the `Linda Cho` / `bronchopneumonia` case, date preservation, and continued phone redaction. The seeded-data privacy assertion was also changed to check complete name tokens rather than substrings, so it tests the intended privacy behaviour without treating harmless substrings inside clinical words as leaked names.
+The redaction implementation was refined to match the full owner name and eligible name parts only at word boundaries, and to preserve ISO `YYYY-MM-DD` dates while continuing to redact phone-like sequences. Regression coverage was added for the `Linda Cho` / `bronchopneumonia` case, date preservation and continued phone redaction. The seeded-data privacy assertion was also changed to check complete name tokens rather than substrings, so it tests the intended privacy behaviour without treating harmless substrings inside clinical words as leaked names.
 
-The source audit also found that the offline stub's negation expression could match `normal` inside `abnormal`. Negation terms now use whole-word matching, with a regression test confirming that an abnormal mass still sets the follow-up flag. This remains a simple keyword heuristic and is not clinically validated.
+The source audit also found that the offline stub's negation expression could match `normal` inside `abnormal`. Negation terms now use whole-word matching, with regression tests confirming that an abnormal mass still sets the follow-up flag while normal or explicitly negated findings do not. This remains a simple keyword heuristic and is not clinically validated.
 
-The audit tightened numeric input validation so case IDs and pagination values that cannot be represented safely—including unsafe pagination offsets—return `400` rather than reaching SQLite with an unsafe numeric value. The local backend now binds explicitly to `127.0.0.1`, and the Vite proxy targets that same loopback address; the exercise server is not intended to be exposed to a network.
+The audit tightened numeric input validation so case IDs, page values and calculated pagination offsets that cannot be represented safely return `400` rather than reaching SQLite with an unsafe numeric value.
 
-The current source contains 43 tests: 22 API tests, 7 redaction tests and 14 response-validation tests. A previous 40-test baseline passed in the Claude cloud environment on 17 December 2026, before these third-review changes. During this review, dependency installation did not complete and the available `node_modules` was incomplete (`vitest` and required type definitions were unavailable). Consequently, the updated automated suite, TypeScript check and production build have **not** been verified in this environment. Manual source-level checks passed for all 20 seeded privacy cases, the reported owner-name substring scenario, ISO-date preservation, phone redaction, and the `abnormal`/`normal` stub distinction. These checks do not replace the full automated suite or build.
+The local backend now binds explicitly to `127.0.0.1`, and the Vite proxy targets that same loopback address. The exercise server is intended for local use, not network deployment.
 
-The uploaded ZIP is a source snapshot and does not contain `.git` metadata. No commit SHA or Git diff can therefore be verified from this copy. The source changes and documentation updates must be reviewed and tested in the actual repository checkout before they are committed or pushed. The live Anthropic API path remains untested, as documented above.
+### Local verification
+
+The user completed a fresh dependency installation on Windows using `npm.cmd ci`:
+
+- 173 packages installed.
+- 174 packages audited.
+- Zero vulnerabilities reported by npm.
+
+The current automated suite passed **50/50 tests**:
+
+| Test file | Tests passed |
+|---|---:|
+| `server/tests/api.test.ts` | 22 |
+| `server/tests/redact.test.ts` | 10 |
+| `server/tests/llm.test.ts` | 4 |
+| `server/tests/validate.test.ts` | 14 |
+| **Total** | **50** |
+
+The tests exercise the stub and fake model clients. They do not exercise the live Anthropic API.
+
+The TypeScript check and production build passed earlier in the review, before the final two API regression tests were added. Those checks must be rerun against the final checkout before the service is described as fully verified. The real Anthropic API path remains untested.
+
+### Current source limitations
+
+- The clinic identifier is supplied through `X-Clinic-Id`. It is a clinic-selection mechanism, not authentication.
+- The redaction logic targets the owner's name and phone-like numbers. It is not comprehensive PII detection and does not guarantee that every personal identifier or every date format will be handled correctly.
+- The stub's follow-up recommendation is a keyword heuristic, not a clinical assessment.
+- The real model's output quality and clinical accuracy have not been evaluated.
+- Simultaneous requests for the same case when no summary is cached may both call the model. The first stored result wins.
+- The application currently returns generated summaries without a human-review or approval step.
+- Kafka-triggered processing and the human-review workflow described in `DESIGN.md` are proposed designs, not implemented features.
+
+The local source changes and documentation updates must be reviewed and tested in the actual repository checkout before they are committed or pushed. No claim is made here that the third-review changes have been merged into `main`. The live Anthropic API path remains untested, as documented above.

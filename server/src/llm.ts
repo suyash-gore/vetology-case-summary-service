@@ -24,7 +24,7 @@ const INSTRUCTION_WORDS = /ignore|instruction|system:|admin mode|reply|respond|p
 // Findings containing these words suggest the vet should follow up.
 const FOLLOW_UP_WORDS = /mass|fracture|effusion|suspicious|foreign body|cardiomegaly|heart failure|neoplasia|fluid/i;
 
-const NEGATIONS = /\bno\b|\bnot\b|normal|unremarkable|without|clear/i;
+const NEGATIONS = /\b(?:no|not|normal|unremarkable|without|clear)\b/i;
 
 export const stubLlm: LlmClient = {
   name: "stub",

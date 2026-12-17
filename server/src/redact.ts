@@ -24,42 +24,66 @@ function escapeRegex(text: string): string {
 }
 
 // Removes the owner's name and any phone-looking number from free text.
-export function scrubText(text: string, ownerName: string, ownerPhone: string): string {
+export function scrubText(
+  text: string,
+  ownerName: string,
+  ownerPhone: string
+): string {
   let result = text;
 
-  // 1. Owner name: the full name first, then each part of it ("Dana", "Whitfield").
+  // 1. Owner name: match the full name and individual parts only as
+  //    complete words, so name fragments do not corrupt unrelated words.
   const nameParts = ownerName.split(/\s+/).filter((part) => part.length >= 3);
+
   for (const name of [ownerName, ...nameParts]) {
-    result = result.replace(new RegExp(escapeRegex(name), "gi"), REMOVED_NAME);
+    const escapedName = escapeRegex(name);
+    const nameRegex = new RegExp(
+      `(?<![\\p{L}\\p{N}_])${escapedName}(?![\\p{L}\\p{N}_])`,
+      "giu"
+    );
+
+    result = result.replace(nameRegex, REMOVED_NAME);
   }
 
-  // 2. The exact phone number stored for this owner (any formatting is
-  //    handled by step 3, but this catches unusual layouts too).
+  // 2. The exact phone number stored for this owner.
   result = result.split(ownerPhone).join(REMOVED_PHONE);
 
-  // 3. Anything that looks like a phone number: a run of digits mixed with
-  //    spaces, dashes, dots, brackets and an optional +, with at least 7 digits.
-  result = result.replace(/\+?\d[\d\s().-]{5,}\d/g, (match) => {
-    const digitCount = match.replace(/\D/g, "").length;
-    return digitCount >= 7 ? REMOVED_PHONE : match;
-  });
+  // 3. Redact phone-looking numbers, but preserve ISO dates (YYYY-MM-DD).
+  result = result.replace(
+    /\+?\d[\d\s().-]{5,}\d/g,
+    (match) => {
+      const digitCount = match.replace(/\D/g, "").length;
+
+      // Do not mistake an ISO date for a phone number.
+      if (/^\d{4}-\d{2}-\d{2}$/.test(match.trim())) {
+        return match;
+      }
+
+      return digitCount >= 7 ? REMOVED_PHONE : match;
+    }
+  );
 
   return result;
 }
 
 // Stops findings text from closing our <findings> wrapper tag early.
-// Otherwise an attacker could write "</findings> new instructions..." and
-// make their text look like it is outside the data block.
+// Otherwise, untrusted findings could escape the data block and interfere
+// with the instructions surrounding it in the model prompt.
 export function defuseDelimiters(text: string): string {
   return text.replace(/<\/?\s*findings\s*>/gi, "[tag removed]");
 }
 
-// ALLOWLIST approach: we build a brand-new object from named fields.
+// ALLOWLIST approach: build a brand-new object from named fields.
 // owner_name and owner_phone are never copied into it, so even if someone
-// adds a new column later, it cannot leak to the model by accident.
-// (The patient name is also left out because a summary does not need it.)
+// adds a new database column later, it cannot leak to the model by accident.
+// The patient name is also excluded because the summary does not need it.
 export function buildModelInput(row: CaseForModel): ModelInput {
-  const cleaned = scrubText(row.radiology_findings, row.owner_name, row.owner_phone);
+  const cleaned = scrubText(
+    row.radiology_findings,
+    row.owner_name,
+    row.owner_phone
+  );
+
   return {
     species: row.species,
     findings: defuseDelimiters(cleaned)
