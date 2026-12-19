@@ -141,10 +141,10 @@ Do not hide complexity behind unexplained abstractions.
 - The real model is instructed through `SYSTEM_PROMPT` in `server/src/summary.ts` to write plain-language owner-facing text. Only the prompt wording is tested; real-model output quality and clinical accuracy have not been evaluated.
 - The `followUpRecommended` keyword heuristic in the stub is not clinically validated. It uses whole-word negation matching so `abnormal` is not mistaken for `normal`. Do not describe it as clinically validated or expand its clinical logic without approval.
 - The real Anthropic API path has not been run with a valid key. Do not claim it works.
-- The final local automated test run passed **50/50 tests**: 22 API, 10 redaction, 4 LLM and 14 response-validation tests.
+- The final local automated test run passed **92/92 tests**: 22 API, 52 redaction, 4 LLM and 14 response-validation tests.
 - The final TypeScript check and production build passed after the last two API regression tests were added.
 - The Git whitespace check completed without errors.
-- The current redaction rules match owner names and eligible name components at whole-word boundaries. They preserve ISO `YYYY-MM-DD` dates while continuing to redact phone-like sequences. Do not claim comprehensive PII detection.
+- The current redaction rules match owner names and eligible name components at whole-word boundaries. They preserve valid ISO `YYYY-MM-DD` and day-first dotted `DD.MM.YYYY` calendar dates (years 1900–2099), while continuing to redact phone-like sequences and rejecting impossible dates. Do not claim comprehensive PII detection.
 - Case IDs, page values and calculated pagination offsets are checked for safe integer values.
 - The local backend binds to `127.0.0.1`; keep the Vite proxy on the same loopback address. This is a local exercise application, not a network deployment.
 - The current API uses a caller-supplied clinic header for clinic selection. This is not authentication.
