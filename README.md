@@ -114,7 +114,7 @@ A valid header value is 1 to 50 characters of lowercase letters, digits and hyph
 | `GET /cases?page=2` | Selects a page (default 1). A page past the end returns an empty list. |
 | `POST /cases/:id/summary` | Returns the stored summary for a case of the calling clinic, or generates, validates and stores one. |
 
-The list response is `{ cases, page, pageSize, total, totalPages }`. Each case has `id`, `patientName`, `species`, `status`, `createdAt`, `summary` and `followUpRecommended` (both `null` until generated). Owner names and phone numbers are never returned.
+The list response is `{ cases, page, pageSize, total, totalPages }`. Each case has `id`, `patientName`, `species`, `status`, `createdAt`, `summary` and `followUpRecommended` (both `null` until generated). Owner names and phone numbers are excluded from the case-list response. The application also applies privacy safeguards to prevent these details from reaching model input or application logs.
 
 The summary response has exactly this shape:
 
