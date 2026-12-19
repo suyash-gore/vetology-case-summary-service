@@ -303,3 +303,46 @@ describe("stub model", () => {
     }
   });
 });
+
+// Audit finding F1: body-parser errors are client mistakes, not server faults.
+describe("request body errors", () => {
+  it("returns 400 for malformed JSON", async () => {
+    const app = createApp(db, makeFakeLlm().llm);
+    const res = await request(app)
+      .post("/cases/1/summary")
+      .set(A)
+      .set("Content-Type", "application/json")
+      .send('{"broken": ');
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: "Request body is not valid JSON" });
+    // Fixed message only: no parser details, no echo of the body, no stack.
+    expect(JSON.stringify(res.body)).not.toMatch(/broken|Unexpected|at .*\.(js|ts)/);
+  });
+
+  it("returns 413 for an oversized JSON body", async () => {
+    const app = createApp(db, makeFakeLlm().llm);
+    const res = await request(app)
+      .post("/cases/1/summary")
+      .set(A)
+      .set("Content-Type", "application/json")
+      .send(JSON.stringify({ filler: "x".repeat(200_000) }));
+    expect(res.status).toBe(413);
+    expect(res.body).toEqual({ error: "Request body is too large" });
+  });
+
+  it("still returns 502 for model failures and 500 for unexpected errors", async () => {
+    const failing: LlmClient = { name: "bad", complete: async () => ({ text: "nope", inputTokens: 1, outputTokens: 1 }) };
+    const res502 = await request(createApp(db, failing)).post("/cases/1/summary").set(A);
+    expect(res502.status).toBe(502);
+
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const exploding: LlmClient = {
+      name: "boom",
+      complete: async () => ({ get text(): string { throw new Error("secret internal detail"); }, inputTokens: 1, outputTokens: 1 })
+    };
+    const res500 = await request(createApp(db, exploding)).post("/cases/2/summary").set(A);
+    logSpy.mockRestore();
+    expect(res500.status).toBe(500);
+    expect(res500.body).toEqual({ error: "Internal server error" });
+  });
+});

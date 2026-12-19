@@ -267,6 +267,52 @@ describe("redaction", () => {
     });
   });
 
+  // Audit finding F3: phone numbers written with Unicode dashes or full-width
+  // digits used to bypass redaction. All numbers here are synthetic.
+  describe("Unicode phone variants", () => {
+    const scrub = (text: string) => scrubText(text, "Someone Else", "000-0000");
+
+    const variants = [
+      ["non-breaking hyphen", "555\u2011010\u20110199"],
+      ["en dash", "555\u2013010\u20130199"],
+      ["em dash", "555\u2014010\u20140199"],
+      ["figure dash", "555\u2012010\u20120199"],
+      ["Unicode hyphen", "555\u2010010\u20100199"],
+      ["minus sign", "555\u2212010\u22120199"],
+      ["full-width digits", "\uFF15\uFF15\uFF15\uFF10\uFF11\uFF10\uFF10\uFF11\uFF19\uFF19"],
+      ["full-width digits with ASCII hyphens", "\uFF15\uFF15\uFF15-\uFF10\uFF11\uFF10-\uFF10\uFF11\uFF19\uFF19"],
+      ["full-width plus and spaces", "\uFF0B\uFF11 \uFF15\uFF15\uFF15 \uFF10\uFF11\uFF10 \uFF10\uFF11\uFF19\uFF19"]
+    ];
+
+    for (const [name, phone] of variants) {
+      it(`redacts a phone written with ${name}`, () => {
+        const result = scrub(`Please call ${phone} about the mass.`);
+        expect(result).toBe("Please call [phone removed] about the mass.");
+      });
+    }
+
+    it("redacts Unicode phones next to valid dates and measurements", () => {
+      expect(scrub("Study 2026-12-01 3 cm mass, call 555\u2011010\u20110199."))
+        .toBe("Study 2026-12-01 3 cm mass, call [phone removed].");
+      expect(scrub("Study 01.12.2026 call 555\u2013010\u20130199 today, 3 cm"))
+        .toBe("Study 01.12.2026 call [phone removed] today, 3 cm");
+      expect(scrub("555\u2013010\u20130199 2026-12-01"))
+        .toBe("[phone removed] 2026-12-01");
+      expect(scrub("Seen 2024-02-29 then \uFF15\uFF15\uFF15\uFF10\uFF11\uFF10\uFF10\uFF11\uFF19\uFF19 2026-12-01"))
+        .toBe("Seen 2024-02-29 then [phone removed] 2026-12-01");
+    });
+
+    it("still redacts an impossible date and keeps real dates when Unicode dashes are around", () => {
+      expect(scrub("Study 2026-02-31 3 cm")).toBe("Study [phone removed] cm");
+      expect(scrub("Range 2026-12-01\u20132026-12-05 3 cm")).toBe("Range 2026-12-01\u20132026-12-05 3 cm");
+    });
+
+    it("leaves short numbers and ordinary Unicode dashes alone", () => {
+      expect(scrub("Mass 3\u20134 cm, L2\u2013L3, 12\u201314 mm")).toBe("Mass 3\u20134 cm, L2\u2013L3, 12\u201314 mm");
+      expect(scrub("Size \uFF13 cm")).toBe("Size \uFF13 cm");
+    });
+  });
+
   it("keeps normal measurements such as '3 cm' and 'L2-L3'", () => {
     const text = "A 3 cm mass at L2-L3, 12 mm wide.";
 
