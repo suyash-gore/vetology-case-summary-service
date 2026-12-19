@@ -210,6 +210,63 @@ describe("redaction", () => {
     });
   });
 
+  // Dates are only exempt from phone redaction when they exist on the calendar.
+  describe("calendar validity of dates", () => {
+    const scrub = (text: string) => scrubText(text, "Someone Else", "000-0000");
+
+    const realDates = [
+      "2026-02-28", // last day of a normal February
+      "2024-02-29", // leap year
+      "2000-02-29", // divisible by 400, so a leap year
+      "29.02.2024",
+      "30.04.2026",
+      "2026-12-31",
+      "31.12.2099",
+      "01.01.1900"
+    ];
+    for (const date of realDates) {
+      it(`preserves the real date ${date}`, () => {
+        expect(scrub(`Study ${date}`)).toBe(`Study ${date}`);
+        expect(scrub(`Study ${date} 3 cm mass`)).toBe(`Study ${date} 3 cm mass`);
+      });
+    }
+
+    const impossibleDates = [
+      "2025-02-29", // not a leap year
+      "2026-02-31",
+      "2026-04-31", // April has 30 days
+      "2026-06-31",
+      "1900-02-29", // divisible by 100 but not 400, so not a leap year
+      "29.02.2025",
+      "31.04.2026",
+      "31.09.2026",
+      "30.02.2024"
+    ];
+    for (const date of impossibleDates) {
+      it(`does not exempt the impossible date ${date} from phone redaction`, () => {
+        const result = scrub(`Study ${date}`);
+
+        expect(result).toBe("Study [phone removed]");
+        expect(result).not.toContain(date);
+      });
+    }
+
+    it("handles real and impossible dates in the same text", () => {
+      expect(scrub("Study 2026-02-31 and 2026-02-28")).toBe(
+        "Study [phone removed] and 2026-02-28"
+      );
+      expect(scrub("Study 31.04.2026 and 29.02.2024")).toBe(
+        "Study [phone removed] and 29.02.2024"
+      );
+      expect(scrub("Study 2026-02-31 and 555-010-0204")).toBe(
+        "Study [phone removed] and [phone removed]"
+      );
+      expect(scrub("Study 29.02.2024 and 29.02.2025")).toBe(
+        "Study 29.02.2024 and [phone removed]"
+      );
+    });
+  });
+
   it("keeps normal measurements such as '3 cm' and 'L2-L3'", () => {
     const text = "A 3 cm mass at L2-L3, 12 mm wide.";
 

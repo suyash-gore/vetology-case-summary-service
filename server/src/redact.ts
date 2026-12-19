@@ -29,6 +29,8 @@ function escapeRegex(text: string): string {
 //   dotted  DD.MM.YYYY   e.g. 01.12.2026
 // Month (01-12) and day (01-31) are range-checked, so number-like text such as
 // "12.34.5678" is not treated as a date and is still redacted like a phone.
+// These patterns only find CANDIDATES; isRealCalendarDate() below then rejects
+// impossible days such as 2026-02-31 or 29.02.2025.
 // ASSUMPTION: dotted dates are day-first (DD.MM.YYYY). Month-first dotted dates
 // with a day above 12 (e.g. 12.31.2026) are not recognised and would be
 // redacted; this is the privacy-safe direction.
@@ -44,6 +46,35 @@ const DOTTED_DATE =
 const DATE_SPLITTER = new RegExp(
   `((?<![\\d+.-])(?:${ISO_DATE}|${DOTTED_DATE})(?![\\d-]|\\.\\d))`
 );
+
+// Checks that a candidate found by DATE_SPLITTER is a REAL calendar date
+// (the patterns above only check the shape and the month/day ranges).
+// This rejects 2026-02-31, 2026-04-31 and 29.02.2025, and applies the leap-year
+// rules (2024-02-29 and 2000-02-29 exist; 2025-02-29 and 1900-02-29 do not).
+// It works by building the date and checking that JavaScript did not roll it
+// over into the next month. The years are limited to 1900-2099 by the patterns.
+function isRealCalendarDate(candidate: string): boolean {
+  const iso = candidate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const dotted = candidate.match(/^(\d{2})\.(\d{2})\.(\d{4})$/);
+
+  let year: number;
+  let month: number;
+  let day: number;
+  if (iso) {
+    [year, month, day] = [Number(iso[1]), Number(iso[2]), Number(iso[3])];
+  } else if (dotted) {
+    [day, month, year] = [Number(dotted[1]), Number(dotted[2]), Number(dotted[3])];
+  } else {
+    return false;
+  }
+
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return (
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
+  );
+}
 
 // Replaces phone-looking numbers (at least 7 digits, optionally separated by
 // spaces, dashes, dots or brackets) with a placeholder.
@@ -83,11 +114,21 @@ export function scrubText(
   //    The text is first split around dates. Phone matching then runs on each
   //    piece between the dates, so a phone-like match can never run across a
   //    date (for example "2026-12-01 3" can no longer be read as one number).
+  //    A candidate that is not a real calendar date (such as 2026-02-31) is
+  //    treated as ordinary text, so it is still subject to phone redaction.
   const pieces = result.split(DATE_SPLITTER);
-  result = pieces
-    // split() puts each matched date at an odd index; keep those unchanged.
-    .map((piece, index) => (index % 2 === 1 ? piece : redactPhoneNumbers(piece)))
-    .join("");
+  let output = "";
+  let pending = ""; // text waiting for phone redaction
+  pieces.forEach((piece, index) => {
+    // split() puts each candidate date at an odd index.
+    if (index % 2 === 1 && isRealCalendarDate(piece)) {
+      output += redactPhoneNumbers(pending) + piece; // keep the real date as it is
+      pending = "";
+    } else {
+      pending += piece;
+    }
+  });
+  result = output + redactPhoneNumbers(pending);
 
   return result;
 }
