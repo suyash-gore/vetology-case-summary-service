@@ -13,7 +13,7 @@ The project uses one root `package.json`; a separate frontend or backend install
 - Node.js **22.12 or later** and npm.
 - **Author-reported local environment:** Windows 11, Node.js 24.18.0 and npm 11.16.0.
 - `npm.cmd ci` completed successfully, installing 173 packages; npm audited 174 packages and reported zero vulnerabilities.
-- The current automated suite passed **50/50 tests** locally.
+- The current automated suite passed **92/92 tests** locally.
 - Final local verification also passed: TypeScript check, production build and `git diff --check`.
 - **Earlier Claude cloud verification (17 December 2026):** Node.js 22.23.5 and npm 10.9.9 on Linux. The earlier 40-test suite, TypeScript check and production build passed before the third-review changes.
 
@@ -132,15 +132,15 @@ npm.cmd run build
 
 ### Current test coverage
 
-The current source contains **50 automated tests across four files**:
+The current source contains **92 automated tests across four files**:
 
 | Test file | Tests |
 |---|---:|
 | `server/tests/api.test.ts` | 22 |
-| `server/tests/redact.test.ts` | 10 |
+| `server/tests/redact.test.ts` | 52 |
 | `server/tests/llm.test.ts` | 4 |
 | `server/tests/validate.test.ts` | 14 |
-| **Total** | **50** |
+| **Total** | **92** |
 
 The tests use Vitest, Supertest, an in-memory SQLite database, and stub or fake model clients. They do not require an Anthropic API key or call the live Anthropic API.
 
@@ -151,7 +151,7 @@ Two tests concerning owner-facing summaries check different things:
 - **Prompt wording test:** uses a fake model and checks that the system prompt instructs the model to write directly for the pet owner in everyday language, not for a clinician. It checks the instruction text, not what a real model produces.
 - **Endpoint-level stub test:** calls `POST /cases/:id/summary` with the stub. It checks the exact response keys, the fixed placeholder, the follow-up flag produced by the stub heuristic, and that clinician findings do not appear in the owner-facing placeholder.
 
-**Final local verification:** The latest test run passed **50/50 tests**. The TypeScript check (`npx.cmd tsc --noEmit`), production build (`npm.cmd run build`) and Git whitespace check (`git diff --check`) also completed successfully after the final API regression tests were added.
+**Final local verification:** The latest test run passed **92/92 tests**. The TypeScript check (`npx.cmd tsc --noEmit`), production build (`npm.cmd run build`) and Git whitespace check (`git diff --check`) also completed successfully after the final API regression tests were added.
 
 ## API
 
@@ -185,7 +185,7 @@ Pagination validates both the page number and the calculated offset as safe inte
 |---|---|
 | `server/migrations/001_create_cases.sql` | Creates the `cases` table with the required case fields and nullable cached-summary and model-metric fields. |
 | `server/src/db.ts` and `server/src/seed.ts` | Open SQLite, run the migration and insert 20 fictional cases (12 for `clinic-a`, 8 for `clinic-b`) when the table is empty. |
-| `server/src/redact.ts` | Builds allowlisted model input, removes owner-name matches at whole-word boundaries, preserves ISO dates in `YYYY-MM-DD` format, and removes the owner's phone number and other phone-like sequences from findings. |
+| `server/src/redact.ts` | Builds allowlisted model input, removes owner-name matches at whole-word boundaries, preserves valid ISO `YYYY-MM-DD` and dotted `DD.MM.YYYY` calendar dates, and removes the owner's phone number and other phone-like sequences from findings. |
 | `server/src/llm.ts` | Defines the `LlmClient` interface, the offline stub and the real Anthropic client using Node's built-in `fetch`. |
 | `server/src/summary.ts` | Handles the prompt, model-response validation, summary caching, latency measurement and token-count recording. |
 | `server/src/app.ts` | Defines the Express application, clinic-header validation and API routes. The database and LLM are passed in so tests can inject fakes. |
@@ -219,7 +219,7 @@ Automated tests cover attempts to access another clinic's cases.
 
 `buildModelInput` uses an **allowlist**. It creates a new object containing only the species and radiology findings, rather than passing the complete database record to the model.
 
-The findings are scrubbed for the owner's full name and eligible name components at whole-word boundaries, as well as phone-like numbers. ISO dates in `YYYY-MM-DD` format are preserved.
+The findings are scrubbed for the owner's full name and eligible name components at whole-word boundaries, as well as phone-like numbers. Valid calendar dates in ISO `YYYY-MM-DD` and day-first dotted `DD.MM.YYYY` formats (years 1900–2099) are preserved; impossible dates remain subject to phone redaction.
 
 Application logs record request metadata and safe model-call metrics, not request bodies, owner details or radiology findings. Tests inspect the text sent to the model and the values passed to `console.log`.
 

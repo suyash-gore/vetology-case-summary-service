@@ -118,6 +118,155 @@ describe("redaction", () => {
     expect(result).not.toContain("555-010-0204");
   });
 
+  // Fourth review: a date followed by a measurement was read as one phone number
+  // (ISO "2026-12-01 3"), and dotted dates ("01.12.2026") were never protected.
+  describe("dates next to measurements and phone numbers", () => {
+    const scrub = (text: string) => scrubText(text, "Someone Else", "000-0000");
+
+    // [input, exact expected output]
+    const exactCases: [string, string][] = [
+      // The two reported defects
+      ["Study 2026-12-01 3 cm mass", "Study 2026-12-01 3 cm mass"],
+      ["Study 01.12.2026 3 cm mass", "Study 01.12.2026 3 cm mass"],
+      // Dates and measurements on their own are preserved
+      ["Study 2026-12-01", "Study 2026-12-01"],
+      ["Study 01.12.2026", "Study 01.12.2026"],
+      ["Study 3 cm mass", "Study 3 cm mass"],
+      // Phone numbers are still redacted
+      ["Study 555-010-0204", "Study [phone removed]"],
+      ["Study +91 98765 43210", "Study [phone removed]"],
+      // A date and a phone number in the same text: keep one, redact the other
+      ["Study 2026-12-01 and 555-010-0204", "Study 2026-12-01 and [phone removed]"],
+      ["Study 01.12.2026 and 555-010-0204", "Study 01.12.2026 and [phone removed]"],
+      // Order and adjacency: a phone match must not run into a date, or the reverse
+      ["Study 555-010-0204 2026-12-01 3 cm mass", "Study [phone removed] 2026-12-01 3 cm mass"],
+      ["Study 2026-12-01 555-010-0204", "Study 2026-12-01 [phone removed]"],
+      ["Study 01.12.2026 555-010-0204", "Study 01.12.2026 [phone removed]"],
+      // Dates surrounded by other punctuation
+      ["Imaged on 01.12.2026. A 3 cm mass.", "Imaged on 01.12.2026. A 3 cm mass."],
+      ["Imaged (2026-12-01), 12 mm wide.", "Imaged (2026-12-01), 12 mm wide."],
+      ["Taken 2026-12-01T09:15:00Z, 3 cm mass", "Taken 2026-12-01T09:15:00Z, 3 cm mass"],
+      // Two dates in a row stay intact
+      ["From 2026-11-01 to 01.12.2026 3 cm", "From 2026-11-01 to 01.12.2026 3 cm"]
+    ];
+
+    for (const [input, expected] of exactCases) {
+      it(`"${input}"`, () => {
+        expect(scrub(input)).toBe(expected);
+      });
+    }
+
+    // No false negatives: every supported phone format is still redacted when a
+    // date is right before it or right after it.
+    const phoneFormats = [
+      "555-010-0204",
+      "(555) 010-0204",
+      "+1 555 010 0204",
+      "555.010.0204",
+      "5550100204",
+      "+91 98765 43210"
+    ];
+    for (const phone of phoneFormats) {
+      it(`still redacts "${phone}" next to dates`, () => {
+        const inputs: [string, string][] = [
+          [`On 2026-12-01 ${phone}`, "2026-12-01"],
+          [`On 01.12.2026 ${phone}`, "01.12.2026"],
+          [`Call ${phone} on 2026-12-01`, "2026-12-01"],
+          [`Call ${phone} on 01.12.2026`, "01.12.2026"]
+        ];
+
+        for (const [input, date] of inputs) {
+          const result = scrub(input);
+
+          expect(result).toContain(date); // the date is preserved
+          expect(result).toContain("[phone removed]"); // the phone is redacted
+          // No digit of the phone number is left once the date is set aside.
+          // (A leading "(" may remain for the bracket format; that is existing,
+          // cosmetic behaviour and not a leak.)
+          expect(result.replace(date, "")).not.toMatch(/\d/);
+        }
+      });
+    }
+
+    // No unsafe generalisation: digit sequences that merely look like a date
+    // are not exempted from phone redaction.
+    it("does not treat date-shaped numbers that are not valid dates as dates", () => {
+      expect(scrub("Study 2026-13-45")).toBe("Study [phone removed]"); // month 13
+      expect(scrub("Study 12.34.5678")).toBe("Study [phone removed]"); // month 34
+      expect(scrub("Study 2026-12-0123")).toBe("Study [phone removed]"); // extra digits
+      expect(scrub("Study 101.12.2026")).toBe("Study [phone removed]"); // extra leading digit
+    });
+
+    it("does not mix up an owner's name or stored phone with a date", () => {
+      const result = scrubText(
+        "Linda Cho 2026-12-01 3 cm mass, call 555-0106 or 01.12.2026",
+        "Linda Cho",
+        "555-0106"
+      );
+
+      expect(result).toBe(
+        "[owner name removed] 2026-12-01 3 cm mass, call [phone removed] or 01.12.2026"
+      );
+    });
+  });
+
+  // Dates are only exempt from phone redaction when they exist on the calendar.
+  describe("calendar validity of dates", () => {
+    const scrub = (text: string) => scrubText(text, "Someone Else", "000-0000");
+
+    const realDates = [
+      "2026-02-28", // last day of a normal February
+      "2024-02-29", // leap year
+      "2000-02-29", // divisible by 400, so a leap year
+      "29.02.2024",
+      "30.04.2026",
+      "2026-12-31",
+      "31.12.2099",
+      "01.01.1900"
+    ];
+    for (const date of realDates) {
+      it(`preserves the real date ${date}`, () => {
+        expect(scrub(`Study ${date}`)).toBe(`Study ${date}`);
+        expect(scrub(`Study ${date} 3 cm mass`)).toBe(`Study ${date} 3 cm mass`);
+      });
+    }
+
+    const impossibleDates = [
+      "2025-02-29", // not a leap year
+      "2026-02-31",
+      "2026-04-31", // April has 30 days
+      "2026-06-31",
+      "1900-02-29", // divisible by 100 but not 400, so not a leap year
+      "29.02.2025",
+      "31.04.2026",
+      "31.09.2026",
+      "30.02.2024"
+    ];
+    for (const date of impossibleDates) {
+      it(`does not exempt the impossible date ${date} from phone redaction`, () => {
+        const result = scrub(`Study ${date}`);
+
+        expect(result).toBe("Study [phone removed]");
+        expect(result).not.toContain(date);
+      });
+    }
+
+    it("handles real and impossible dates in the same text", () => {
+      expect(scrub("Study 2026-02-31 and 2026-02-28")).toBe(
+        "Study [phone removed] and 2026-02-28"
+      );
+      expect(scrub("Study 31.04.2026 and 29.02.2024")).toBe(
+        "Study [phone removed] and 29.02.2024"
+      );
+      expect(scrub("Study 2026-02-31 and 555-010-0204")).toBe(
+        "Study [phone removed] and [phone removed]"
+      );
+      expect(scrub("Study 29.02.2024 and 29.02.2025")).toBe(
+        "Study 29.02.2024 and [phone removed]"
+      );
+    });
+  });
+
   it("keeps normal measurements such as '3 cm' and 'L2-L3'", () => {
     const text = "A 3 cm mass at L2-L3, 12 mm wide.";
 
