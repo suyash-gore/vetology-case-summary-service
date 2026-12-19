@@ -23,6 +23,37 @@ function escapeRegex(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+// Calendar dates that must not be mistaken for phone numbers.
+// Two formats are recognised, both with a 4-digit year (1900-2099):
+//   ISO     YYYY-MM-DD   e.g. 2026-12-01
+//   dotted  DD.MM.YYYY   e.g. 01.12.2026
+// Month (01-12) and day (01-31) are range-checked, so number-like text such as
+// "12.34.5678" is not treated as a date and is still redacted like a phone.
+// ASSUMPTION: dotted dates are day-first (DD.MM.YYYY). Month-first dotted dates
+// with a day above 12 (e.g. 12.31.2026) are not recognised and would be
+// redacted; this is the privacy-safe direction.
+const ISO_DATE =
+  "(?:19|20)\\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\\d|3[01])";
+const DOTTED_DATE =
+  "(?:0[1-9]|[12]\\d|3[01])\\.(?:0[1-9]|1[0-2])\\.(?:19|20)\\d{2}";
+
+// A date counts only as a whole token: it must not touch other digits, a
+// "+", ".", or "-" before it, nor a digit, "-" or ".digit" after it.
+// (So "2026-12-0123" is not a date.) The single capture group makes
+// String.split() keep the dates in its result.
+const DATE_SPLITTER = new RegExp(
+  `((?<![\\d+.-])(?:${ISO_DATE}|${DOTTED_DATE})(?![\\d-]|\\.\\d))`
+);
+
+// Replaces phone-looking numbers (at least 7 digits, optionally separated by
+// spaces, dashes, dots or brackets) with a placeholder.
+function redactPhoneNumbers(text: string): string {
+  return text.replace(/\+?\d[\d\s().-]{5,}\d/g, (match) => {
+    const digitCount = match.replace(/\D/g, "").length;
+    return digitCount >= 7 ? REMOVED_PHONE : match;
+  });
+}
+
 // Removes the owner's name and any phone-looking number from free text.
 export function scrubText(
   text: string,
@@ -48,20 +79,15 @@ export function scrubText(
   // 2. The exact phone number stored for this owner.
   result = result.split(ownerPhone).join(REMOVED_PHONE);
 
-  // 3. Redact phone-looking numbers, but preserve ISO dates (YYYY-MM-DD).
-  result = result.replace(
-    /\+?\d[\d\s().-]{5,}\d/g,
-    (match) => {
-      const digitCount = match.replace(/\D/g, "").length;
-
-      // Do not mistake an ISO date for a phone number.
-      if (/^\d{4}-\d{2}-\d{2}$/.test(match.trim())) {
-        return match;
-      }
-
-      return digitCount >= 7 ? REMOVED_PHONE : match;
-    }
-  );
+  // 3. Redact phone-looking numbers, but never touch calendar dates.
+  //    The text is first split around dates. Phone matching then runs on each
+  //    piece between the dates, so a phone-like match can never run across a
+  //    date (for example "2026-12-01 3" can no longer be read as one number).
+  const pieces = result.split(DATE_SPLITTER);
+  result = pieces
+    // split() puts each matched date at an odd index; keep those unchanged.
+    .map((piece, index) => (index % 2 === 1 ? piece : redactPhoneNumbers(piece)))
+    .join("");
 
   return result;
 }
