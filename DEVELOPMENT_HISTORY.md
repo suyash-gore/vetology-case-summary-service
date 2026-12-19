@@ -2,164 +2,118 @@
 
 ## Purpose
 
-This document explains the development approach, the reasoning behind the implementation, and the subsequent refinement of the Vetology Case Summary Service. It complements the Git commit history; it does not replace or reinterpret it.
+This document records how the Vetology Case Summary Service was built and refined: the decisions taken, the defects found and fixed, the regression coverage added and the verified test results at each milestone. It complements the Git history and does not replace it. Dates are commit dates from `git log`; pull-request numbers refer to this repository. Current behaviour is documented in `README.md`; this file is the historical record.
 
-## 1. Understanding the assignment before implementation
+## 1. Understanding the assignment
 
-The work began by breaking the take-home assignment into its main responsibilities and acceptance criteria. The requirements were considered as connected parts of one service rather than as isolated coding tasks:
+Work began by breaking the assignment into responsibilities and acceptance criteria, treated as parts of one service rather than isolated tasks:
 
-- **Case data and persistence:** define the SQLite case structure and prepare representative fictional data for two clinics.
-- **API behaviour:** support clinic-scoped case listing, filtering, pagination and summary generation.
-- **Privacy:** prevent owner names and phone numbers from being exposed through API responses, model input or logs.
-- **Safe use of findings:** treat radiology findings as untrusted input and guard against instruction-like text embedded in that data.
-- **Summary generation:** define the model interface, an offline stub, the response contract, validation, caching and model-call metrics.
-- **User interface:** provide a simple way to select a clinic, browse cases and request a summary.
-- **Verification and handover:** test the key requirements and document setup, operation, design decisions and limitations.
+- **Case data and persistence:** the SQLite case structure and representative fictional data for two clinics.
+- **API behaviour:** clinic-scoped listing, status filtering, pagination and summary generation.
+- **Privacy:** keeping owner names and phone numbers out of API responses, model input and logs.
+- **Safe use of findings:** treating radiology findings as untrusted input and guarding against instruction-like text embedded in them.
+- **Summary generation:** a model interface, an offline stub, the response contract, validation, caching and model-call metrics.
+- **User interface:** selecting a clinic, browsing cases and requesting a summary.
+- **Verification and handover:** tests for the key requirements, and documentation of setup, behaviour, design decisions and limitations.
 
-This decomposition helped establish the intended boundaries between the database, API, privacy layer, model integration, frontend and tests before the implementation was produced.
+The main boundaries were fixed before implementation: database, API, privacy layer, model integration, frontend and tests. Two decisions shaped the structure. The database and the model client are passed into `createApp` so tests can use an in-memory database and fake models. A separate `vitest.config.ts` keeps `vite.config.ts` dedicated to the frontend.
 
-## 2. Planning and implementation workflow
+## 2. Initial implementation (2026-12-10)
 
-The development used an AI-assisted, two-agent workflow for planning, technical reasoning, implementation direction and review. The work was guided by the assignment requirements and by explicit decisions about scope and expected behaviour.
+The first implementation was written from one consolidated implementation brief and then checked against the requirements. It was recorded in Git as a single commit, and the history has not been split retrospectively:
 
-The requirements were considered in stages:
+- `b3925fe`, `401452b`, `5e13c46`: project structure, TypeScript, Vite and dependency configuration, and the project instruction file.
+- `4e39f85`: the consolidated implementation (server, database, model interface, React interface, tests).
+- `7fb0e8f`: submission documentation.
+- `80eb5b8`: pull request #1 merged into `main`.
+- `684ee49` (2026-12-11): `.gitignore` update.
 
-1. Identify the functional requirements and the expected API behaviour.
-2. Identify the privacy, clinic-isolation and prompt-injection constraints that the implementation had to preserve.
-3. Decide the main application boundaries and the responsibilities of the server, database, model interface, frontend and tests.
-4. Translate those decisions into a consolidated implementation brief with the relevant technical constraints and acceptance criteria.
-5. Review the proposed implementation plan and clarify details that needed to match the assignment, including the database schema, the `draft` and `final` case statuses, and the separate Vitest configuration.
-6. Inspect and verify the resulting implementation against the requirements, then address feedback through focused follow-up changes.
+At `4e39f85` the suite had **38 tests** in three files.
 
-The initial implementation was therefore generated from one consolidated implementation brief. The stages above describe the requirement analysis and decision-making that informed that brief; they should not be read as a claim that the original implementation was delivered through a series of small implementation prompts or incremental commits.
+The real Anthropic API path was written but could not be exercised because no API key was available. That is still the case.
 
-## 3. Initial implementation and Git history
+## 3. Owner-facing summaries (2026-12-16)
 
-The initial application implementation was produced with Claude Code. It covered the core server, database integration, model interface, React frontend, automated tests and project documentation.
+The summaries are meant for pet owners, but the first prompt asked for text for a clinician. The prompt was changed so the model writes 2 to 3 plain-language sentences for the owner, without inventing a diagnosis, prognosis or treatment:
 
-The original implementation was recorded in Git as one consolidated commit:
+- `03963f5`: updated the summary instructions.
+- `851e447`: added a regression test for the owner-facing instructions.
+- `13a734e`, `681e3d7`: documentation and test-count updates.
+- `64af585`: corrected the prompt-test assertion.
 
-- `4e39f8534eb9fd0608a92f7a7d626ff062ff38a4` — initial consolidated implementation.
+At `64af585` the suite had **39 tests**. `b6512cd` added the first version of this history document.
 
-This commit structure reflects how the initial implementation was submitted to Git. It does not provide a granular, chronological record of every planning or implementation activity. The history has been retained as it occurred rather than retrospectively split into artificial commits.
+## 4. Offline stub no longer echoes findings (PR #2, merged 2026-12-17)
 
-## 4. Review and subsequent refinements
+The first stub built its `summary` from the clinician's findings. That conflicted with the owner-facing goal because clinical wording could reach the owner unexplained. Commit `cf0fc83` (merged as `a5093a9`) changed the stub to return one fixed, neutral placeholder sentence and left the `followUpRecommended` heuristic as it was. The existing prompt test only checked the wording of the system prompt, so an endpoint-level test was added that calls `POST /cases/:id/summary` with the stub and checks the exact response keys, the placeholder, the follow-up flag and that no sentence of the findings appears in the summary. The README was corrected at the same time.
 
-After the initial implementation, the work was reviewed against the assignment expectations and feedback. The summary instructions were refined so that generated text is explicitly written for pet owners in clear, everyday language rather than for veterinary clinicians.
+At `cf0fc83` the suite had **40 tests**.
 
-The follow-up changes were committed separately:
+## 5. Documentation refresh (PR #3, merged 2026-12-17)
 
-- `03963f58d661dca892d9c26f16acd0e016c49e49` — update the summary instructions for pet owners.
-- `851e447af0738f927200f9ab777e45fb82f849ff` — add a regression test for the owner-facing instructions.
-- `13a734e919dc8cbe7083f51ab06d2f6e13a8e881` — document owner-facing case summaries.
-- `64af585fdeb132ebeecf8cf4501510f7bca75965` — correct the owner-facing prompt test assertion.
+`57cc0da` revised the README, `CLAUDE.md`, the scope note in `DESIGN.md` and this history to match the code at the time and to state limitations explicitly: no authentication, the real API path untested, the stub heuristic not clinically validated, and no human review. `DESIGN.md` describes only proposals (Kafka idempotency and human review).
 
-A later review round identified three issues, which were addressed in pull request #2 (commit `cf0fc83cdfc0fcd6c67ff68901dbcdeaa320a6c0`, merged into `main` as `a5093a961a7a29e08dc7e23905715beddc8f2f72`):
+## 6. Redaction and validation hardening (PR #4, merged 2026-12-17)
 
-- The offline stub no longer copies clinician findings into the owner-facing summary; it returns a fixed neutral placeholder.
-- An endpoint-level regression test checks the summary the application actually returns, in addition to the existing test of the prompt wording.
-- The README no longer tells readers to rerun the tests before the interview, and its test count was updated.
+A source audit found several defects, fixed in `b0189b6` with follow-up documentation commits `e0e8d66` and `9e8a8fe`, merged as `df4eb9f`:
 
-These commits represent the subsequent refinements that were actually recorded in Git. They are not presented as a reconstruction of the original implementation process.
+- **Owner-name matching used substring replacement.** With the seeded owner `Linda Cho`, the token `Cho` was removed from the unrelated clinical word `bronchopneumonia`. Matching now uses the full name and name parts of three or more characters at whole-word boundaries.
+- **The phone pattern matched ISO dates** such as `2026-12-01`. ISO `YYYY-MM-DD` dates are now preserved while phone-like sequences are still redacted.
+- **The stub's negation check matched `normal` inside `abnormal`.** Negation terms now use whole-word matching, with tests showing that an abnormal mass still sets the follow-up flag while normal or negated findings do not.
+- **Numeric input validation was incomplete.** Case IDs, page values and the calculated pagination offset must now be safe integers, otherwise the request gets `400`.
+- **The server listened on all interfaces by default.** It now binds explicitly to `127.0.0.1`, and the Vite proxy targets the same address (`850dc88` made the proxy change).
+- The privacy assertion over the seed data now checks complete name tokens, so harmless substrings inside clinical words are not counted as leaks.
 
-## 5. Verification performed
+At `b0189b6` the suite had **50 tests** in four files (a new `llm.test.ts` and a larger `redact.test.ts`).
 
-The earlier repository verification included:
+## 7. Date-aware phone redaction (PR #5, `17575a2`, 2026-12-19)
 
-- An automated test suite with 39 tests after the owner-facing prompt refinements, including a regression test checking that the system prompt explicitly directs the model to write for the pet owner using everyday language.
-- A 40-test suite after pull request #2; the count was confirmed from `npm test` output (3 test files, 40 passed).
-- TypeScript and production-build verification in the earlier development environment.
-- Tests using an in-memory SQLite database and fake model clients, so automated tests did not require an Anthropic API key or network access.
+Further testing of the phone pattern found two defects. Because the pattern allows whitespace inside a number, `Study 2026-12-01 3 cm mass` was read as one long number (the date plus the following digit) and redacted, which damaged the clinical sentence. Dotted dates such as `01.12.2026` had no protection at all.
 
-The real Anthropic API path was not exercised during the assignment because an API key was not available. It still requires independent verification with a valid key.
+The fix changed the order of operations rather than the pattern. The text is split around recognised dates, phone redaction runs only on the pieces between them, and the dates are put back untouched. Two date forms are recognised: ISO `YYYY-MM-DD` and day-first dotted `DD.MM.YYYY`, years 1900 to 2099. Each candidate is then checked against the real calendar (month lengths and leap years), so impossible values such as `2026-02-31` and `29.02.2025` are not exempted from phone redaction. The regression tests cover dates next to measurements and phone numbers, valid and invalid dates, leap years and phone numbers placed before and after dates. Observed limitations were recorded: month-first dotted dates with a day above 12 are redacted, and a phone followed by a space and a bare digit also loses that digit.
 
-## 6. Ownership, review and technical understanding
+At `17575a2` the suite had **92 tests** (API 22, redaction 52, LLM 4, validation 14).
 
-AI assistance was used as part of the development workflow, but the submitted repository is the result that must be understood and defended by its author. The important engineering responsibilities include understanding the requirements, checking the proposed design against them, reviewing the implementation, identifying limitations, responding to feedback and being able to explain the code and its trade-offs.
+## 8. JSON error handling and Unicode hardening (PR #6, `0983d89`, 2026-12-19)
 
-The main areas prepared for technical walkthrough are:
+A stress test of the current code found two groups of defects.
 
-- **Summary Endpoint:** clinic-scoped case lookup, cache-hit and cache-miss behaviour, construction of model input, model invocation, response validation, persistence, metrics and error handling.
-- **Redaction:** allowlisted model input, owner-name and phone scrubbing, delimiter defusing and the limits of text-based redaction.
-- **Testing:** how fake model clients and an in-memory database make key behaviours testable without calling an external model.
-- **Design limitations:** caller-supplied clinic headers are not authentication; prompt-injection safeguards are mitigations rather than guarantees; structural validation does not establish clinical correctness; and the real Anthropic path was not live-tested.
+**Request-body errors returned `500`.** The central error handler treated every error that was not a `SummaryError` as an internal fault, including the errors thrown by `express.json()`. A malformed JSON body or one over the 100 KB default limit is a client error. The handler now maps `entity.parse.failed` to `400` (`Request body is not valid JSON`) and `entity.too.large` to `413` (`Request body is too large`), with fixed messages that expose no parser detail. `SummaryError` still returns `502` and unexpected errors still return `500`.
 
-A separate study resource was prepared to support a detailed, line-by-line review of the Summary Endpoint and Redaction implementation. That learning resource is supplementary; this document records the repository's development history and does not claim that preparation alone substitutes for being able to explain the implementation independently.
+**Phone numbers written with Unicode characters were not redacted.** Non-breaking hyphens, en dashes and full-width digits all bypassed the ASCII-only phone pattern. The pattern now accepts Unicode decimal digits (`\p{Nd}`), a full-width `＋`, and a shared list of dash look-alikes: U+2010 to U+2015, U+2212, U+FE63 and U+FF0D.
 
-## 7. Accuracy of this record
+Widening the phone pattern had a side effect that was found and fixed in the same pull request: dates written with Unicode dashes (for example `2026–12–01`) were no longer protected by the date logic and were redacted, which also removed the digit of a following measurement. Date recognition now accepts the same dash list in ISO dates, and adds day-first `DD–MM–YYYY` with a Unicode dash. Real calendar validation is unchanged, so impossible dates written with Unicode dashes are still redacted, and ranges such as `2026–12–01–2026–12–05` are kept. ASCII `DD-MM-YYYY` was left unrecognised on purpose so existing ASCII behaviour did not change.
 
-This document intentionally distinguishes between:
+Regression coverage added: tests for `400` and `413`, for `502` and `500` staying unchanged, for every supported digit and separator variant, for Unicode-dash dates followed by measurements, for impossible Unicode-dash dates and date ranges, and for ordinary measurements and anatomical references staying intact.
 
-- the requirement analysis and technical decisions that informed the implementation brief;
-- the consolidated initial implementation commit;
-- the later, separately recorded refinement commits; and
-- the verification and learning work documented for the project.
+At `0983d89` the suite had **126 tests** (API 25, redaction 83, LLM 4, validation 14).
 
-It does not claim that the original implementation was developed through a granular sequence of commits, nor that the real external LLM integration was validated live. The Git history remains the authoritative record of the commits that were made.
+Observed and deliberately left unchanged: chained numeric ranges of seven or more digits (for example `10–20–30–40 mm`) are redacted as phone numbers; full-width dates are not recognised; slash, underscore, middle-dot and zero-width separators are not matched, because supporting them risks false positives and needs its own design decision.
 
-## 8. Third review: redaction and final source audit
+## 9. Verified test milestones
 
-A third review identified two defects in the existing privacy scrubber:
+Test counts were obtained by running `vitest run` against each commit on 2026-12-19, using the current dependency installation. They were not copied from earlier documentation.
 
-- Owner-name matching used unrestricted substring replacement. With the seeded owner `Linda Cho`, the token `Cho` could be removed from the unrelated clinical word `bronchopneumonia`.
-- The generic phone-like-number expression also matched ISO dates such as `2026-12-01`.
+| Commit | Milestone | Test files | Tests |
+|---|---|---:|---:|
+| `4e39f85` | Initial implementation | 3 | 38 |
+| `64af585` | Owner-facing prompt test | 3 | 39 |
+| `cf0fc83` | Fixed stub placeholder (PR #2) | 3 | 40 |
+| `b0189b6` | Redaction and validation hardening (PR #4) | 4 | 50 |
+| `17575a2` | Date-aware phone redaction (PR #5) | 4 | 92 |
+| `0983d89` | JSON errors and Unicode hardening (PR #6) | 4 | 126 |
 
-The redaction implementation was refined to match the full owner name and eligible name parts only at word boundaries, and to preserve ISO `YYYY-MM-DD` dates while continuing to redact phone-like sequences. Regression coverage was added for the `Linda Cho` / `bronchopneumonia` case, date preservation and continued phone redaction. The seeded-data privacy assertion was also changed to check complete name tokens rather than substrings, so it tests the intended privacy behaviour without treating harmless substrings inside clinical words as leaked names.
+## 10. Current status
 
-The source audit also found that the offline stub's negation expression could match `normal` inside `abnormal`. Negation terms now use whole-word matching, with regression tests confirming that an abnormal mass still sets the follow-up flag while normal or explicitly negated findings do not. This remains a simple keyword heuristic and is not clinically validated.
+State of `main` at `0983d89` (documentation updates after that commit are not part of this table):
 
-The audit tightened numeric input validation so case IDs, page values and calculated pagination offsets that cannot be represented safely return `400` rather than reaching SQLite with an unsafe numeric value.
+- **Verified on 2026-12-19 (Linux, Node.js 22.23.5, npm 10.9.9):** `npm test` passed 126 of 126 tests; `npx tsc --noEmit`, `npm run build` and `git diff --check` passed.
+- **Author-reported, not independently verified (Windows 11, Node.js 24.18.0, npm 11.16.0):** `npm ci` installed 173 packages, audited 174 and reported zero vulnerabilities; the test suite, TypeScript check, build and `git diff --check` passed.
+- The real Anthropic API path has never been run against the live service; automated tests use the stub and fake model clients.
+- The quality and clinical accuracy of real-model summaries have not been evaluated, and the stub's follow-up heuristic is not clinically validated.
+- `X-Clinic-Id` selects a clinic and is not authentication.
+- Redaction targets the owner's name and phone-like numbers only; it is not comprehensive PII detection.
+- Simultaneous first-time requests for the same case may each call the model; the first stored result wins.
+- Kafka-triggered processing and human review are proposals in `DESIGN.md`, not implemented features.
 
-The local backend now binds explicitly to `127.0.0.1`, and the Vite proxy targets that same loopback address. The exercise server is intended for local use, not network deployment.
-
-### Local verification
-
-The user completed a fresh dependency installation on Windows using `npm.cmd ci`:
-
-- 173 packages installed.
-- 174 packages audited.
-- Zero vulnerabilities reported by npm.
-
-The final automated suite passed **50/50 tests**:
-
-| Test file | Tests passed |
-|---|---:|
-| `server/tests/api.test.ts` | 22 |
-| `server/tests/redact.test.ts` | 10 |
-| `server/tests/llm.test.ts` | 4 |
-| `server/tests/validate.test.ts` | 14 |
-| **Total** | **50** |
-
-The tests exercise the stub and fake model clients. They do not exercise the live Anthropic API.
-
-The final local verification was completed after all source and regression-test changes:
-
-- Automated tests: 50/50 passed across four test files.
-- TypeScript check (`npx.cmd tsc --noEmit`): passed.
-- Production build (`npm.cmd run build`): passed.
-- Git whitespace check (`git diff --check`): completed without whitespace errors.
-- Dependency installation (`npm.cmd ci`): completed successfully.
-
-The real Anthropic API path was not exercised because a valid API key was unavailable. It still requires independent verification with a valid key.
-
-### Current source limitations
-
-- The clinic identifier is supplied through `X-Clinic-Id`. It is a clinic-selection mechanism, not authentication.
-- The redaction logic targets the owner's name and phone-like numbers. It is not comprehensive PII detection and does not guarantee that every personal identifier or every date format will be handled correctly.
-- The stub's follow-up recommendation is a keyword heuristic, not a clinical assessment.
-- The real model's output quality and clinical accuracy have not been evaluated.
-- Simultaneous requests for the same case when no summary is cached may both call the model. The first stored result wins.
-- The application currently returns generated summaries without a human-review or approval step.
-- Kafka-triggered processing and the human-review workflow described in `DESIGN.md` are proposed designs, not implemented features.
-
-### Third-review Git status
-
-The third-review source changes and documentation updates were committed and pushed to the remote feature branch:
-
-- **Branch:** `fix/third-review-redaction-audit`
-- **Latest commit:** `e0e8d66` — `Update final verification and development history`
-- **Previous review commit:** `b0189b6` — `Fix third-review redaction and validation issues`
-
-The feature branch contains three commits ahead of `main` and has no commits behind it. The third-review changes have not yet been merged into `main`.
-
-The live Anthropic API path remains untested, as documented above.
+The full list of limitations and next steps is in `README.md`.

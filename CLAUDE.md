@@ -66,49 +66,40 @@ Implement and preserve:
 - Use fictional data only.
 - Treat redaction as a safeguard, not a guarantee of complete PII detection.
 - The `X-Clinic-Id` header is not authentication. Do not describe it as such.
+- Error responses use fixed messages. Never put request data, case content, parser messages or stack traces into a response or a log line.
 
 ## 6. Testing and verification
 
-- Write meaningful automated tests.
+- Write meaningful automated tests, and add a regression test with every bug fix.
 - Run the tests and fix failures.
 - Verify clinic isolation, including attempts to access another clinic's case.
 - Verify that repeated summary requests return stored results.
 - Verify redaction at the model-input boundary.
-- Test whole-word owner-name matching and preservation of ISO `YYYY-MM-DD` dates.
-- Test phone redaction and ensure clinical words such as `bronchopneumonia` are not damaged by owner-name matching.
+- Test whole-word owner-name matching and preservation of valid calendar dates, including impossible dates and leap years.
+- Test phone redaction, including Unicode digits and separators, and ensure clinical words such as `bronchopneumonia` are not damaged by owner-name matching.
+- Test that clinical measurements and anatomical references (for example `3 cm`, `L2-L3`) are left intact.
 - Test the stub's whole-word negation behaviour, including the distinction between `normal` and `abnormal`.
 - Test that case IDs, page values and calculated pagination offsets are safe integers.
+- Test that malformed JSON returns `400`, an oversized body returns `413`, and unexpected errors still return `500`.
 - Do not claim functionality works unless it has been tested.
 - Ensure a clean installation can run `npm ci` followed by `npm test`.
 - Do not claim the real Anthropic API works unless it has been exercised against the live service with a valid key.
-- Report test counts and verification status from actual command output rather than copying stale numbers from documentation.
+- Report test counts and verification status from actual command output, never from numbers written in documentation. When a change adds or removes tests, update the counts in `README.md` in the same change.
 
-### Final local verification
-
-The final local verification completed successfully after all source and regression-test changes:
-
-- Automated tests: **50/50 passed** across four test files:
-  - API: 22
-  - Redaction: 10
-  - LLM: 4
-  - Response validation: 14
-- TypeScript check (`npx.cmd tsc --noEmit`): passed.
-- Production build (`npm.cmd run build`): passed.
-- Git whitespace check (`git diff --check`): passed.
-- Dependency installation (`npm.cmd ci`): completed successfully; 173 packages added, 174 packages audited and zero vulnerabilities reported.
-
-The real Anthropic API path has not been exercised against the live service with a valid API key. Automated tests use stub or fake model clients.
+Standard checks before reporting work as done: `npm test`, `npx tsc --noEmit`, `npm run build` and `git diff --check`. On Windows PowerShell, use `npm.cmd` and `npx.cmd`.
 
 ## 7. Documentation
 
-Keep these files accurate and consistent with the source:
+Keep these files accurate and consistent with the source. Each fact has one home; link rather than repeat.
 
-- `README.md`: installation, running the frontend/backend, tests, architecture, AI usage and limitations.
-- `CLAUDE.md`: project instructions and verified implementation status.
+- `README.md`: the user-facing reference: installation, configuration, API and error responses, database, LLM integration, redaction behaviour, tests (including the current test breakdown), verification status and limitations.
+- `CLAUDE.md`: working rules and the implementation notes in section 10. It does not repeat the README's test breakdown.
 - `DESIGN.md`: proposed Kafka idempotency and human-review designs. Clearly distinguish proposed designs from implemented functionality.
-- `DEVELOPMENT_HISTORY.md`: development decisions, recorded Git history, review changes and actual verification.
+- `DEVELOPMENT_HISTORY.md`: chronological engineering history: decisions, defects found and fixed, regression coverage and verified test milestones.
 
 Document limitations and unfinished work under "What I would do next" in the README.
+
+Documentation should state verified facts and limitations. Describe changes through the engineering rationale, implementation and tests rather than attributing work or findings to named individuals.
 
 ## 8. Git and scope
 
@@ -121,33 +112,53 @@ Document limitations and unfinished work under "What I would do next" in the REA
 - Do not claim that local uncommitted changes are present on the remote branch.
 - Do not invent commit hashes or claim that work was merged when it was not.
 
-## 9. Teaching requirement
+## 9. Keeping the code understandable
 
-The user must understand the implementation.
+The code should be easy for a new maintainer to follow.
 
-For important files and functions, explain:
+For important files and functions, make clear:
 
 - What the code does.
 - Why it is needed.
 - How it works.
-- How to explain it during an interview.
 
 Do not hide complexity behind unexplained abstractions.
 
 ## 10. Current implementation status
+
+### Project structure
+
+- `server/src/app.ts`: Express app, clinic-header validation, routes, input validation, error handler.
+- `server/src/summary.ts`: system prompt, response validation, caching, metrics.
+- `server/src/redact.ts`: allowlisted model input and scrubbing.
+- `server/src/llm.ts`: `LlmClient` interface, stub, Anthropic client.
+- `server/src/db.ts`, `server/src/seed.ts`, `server/migrations/`: database, seed data, schema.
+- `server/src/index.ts`: server start-up (loopback only).
+- `client/src/`: React interface.
+- `server/tests/`: `api`, `redact`, `llm` and `validate` tests; `vitest.config.ts` configures them and `vite.config.ts` is frontend-only.
+
+### Behaviour to preserve
 
 - Summaries are intended for pet owners.
 - The offline stub returns a fixed neutral placeholder and must never copy clinician findings into `summary`; an endpoint-level test checks this.
 - The real model is instructed through `SYSTEM_PROMPT` in `server/src/summary.ts` to write plain-language owner-facing text. Only the prompt wording is tested; real-model output quality and clinical accuracy have not been evaluated.
 - The `followUpRecommended` keyword heuristic in the stub is not clinically validated. It uses whole-word negation matching so `abnormal` is not mistaken for `normal`. Do not describe it as clinically validated or expand its clinical logic without approval.
 - The real Anthropic API path has not been run with a valid key. Do not claim it works.
-- The final local automated test run passed **92/92 tests**: 22 API, 52 redaction, 4 LLM and 14 response-validation tests.
-- The final TypeScript check and production build passed after the last two API regression tests were added.
-- The Git whitespace check completed without errors.
-- The current redaction rules match owner names and eligible name components at whole-word boundaries. They preserve valid ISO `YYYY-MM-DD` and day-first dotted `DD.MM.YYYY` calendar dates (years 1900–2099), while continuing to redact phone-like sequences and rejecting impossible dates. Do not claim comprehensive PII detection.
 - Case IDs, page values and calculated pagination offsets are checked for safe integer values.
-- The local backend binds to `127.0.0.1`; keep the Vite proxy on the same loopback address. This is a local exercise application, not a network deployment.
-- The current API uses a caller-supplied clinic header for clinic selection. This is not authentication.
+- The JSON body parser runs before the clinic check. Malformed JSON returns `400` with `Request body is not valid JSON`, and a body over the default 100 KB limit returns `413` with `Request body is too large`. `SummaryError` still returns `502` and any other error returns `500` with `Internal server error`. Do not add parser details to these responses.
+- The local backend binds to `127.0.0.1`; keep the Vite proxy on the same loopback address. The proxy target is fixed at port 3001, so changing `PORT` also needs a change in `vite.config.ts`. `.env` files are not loaded automatically.
+- The current API uses a caller-supplied clinic header for clinic selection. This is not authentication. Any value matching `^[a-z0-9-]{1,50}$` is accepted.
 - Simultaneous uncached requests for the same case may both call the model; the first stored result wins.
 - Kafka-triggered processing and human review are proposals in `DESIGN.md`, not implemented features.
-- Documentation should state verified facts and limitations, not instructions to the reader about interview preparation.
+
+### Redaction rules (`server/src/redact.ts`)
+
+- Owner names and name parts of three or more characters are matched at whole-word boundaries. The owner's exact stored phone is removed. Phone-like runs of at least 7 digits are replaced with `[phone removed]`.
+- Phone matching accepts Unicode decimal digits (`\p{Nd}`), whitespace, `.`, brackets, ASCII `-`, and the Unicode dashes U+2010 to U+2015, U+2212, U+FE63 and U+FF0D. Slash, underscore, middle-dot and zero-width separators are deliberately not supported because they risk false positives; adding them needs a design decision.
+- Phone redaction runs only on text between recognised dates. Recognised dates are real calendar dates (leap years included, years 1900 to 2099) in the forms `YYYY-MM-DD` (ASCII or Unicode dashes), day-first `DD.MM.YYYY`, and day-first `DD–MM–YYYY` with a Unicode dash. ASCII `DD-MM-YYYY` is intentionally not recognised. Impossible dates stay subject to phone redaction.
+- Keep one dash list (`UNICODE_DASHES`) shared by the phone and date patterns. Do not weaken the date-splitting step when changing the phone pattern; the date-adjacent regression tests exist for that reason.
+- Known limits, which must not be described as solved: redaction covers only the owner's name and phone-like numbers; long digit runs in clinical text are over-redacted; full-width dates are not recognised; model output is not scrubbed. Do not claim comprehensive PII detection.
+
+### Verification
+
+Take current numbers from actual command output. When this file was last updated the suite contained 126 tests in four files (the per-file breakdown is in `README.md`); `npm test`, `npx tsc --noEmit`, `npm run build` and `git diff --check` all passed. The tests use the stub or fake model clients and in-memory SQLite.
