@@ -34,17 +34,30 @@ function escapeRegex(text: string): string {
 // ASSUMPTION: dotted dates are day-first (DD.MM.YYYY). Month-first dotted dates
 // with a day above 12 (e.g. 12.31.2026) are not recognised and would be
 // redacted; this is the privacy-safe direction.
+// Dash look-alikes seen in copied or word-processed text: hyphen U+2010,
+// non-breaking hyphen U+2011, figure dash U+2012, en dash U+2013, em dash U+2014,
+// horizontal bar U+2015, minus sign U+2212, small hyphen-minus U+FE63 and
+// full-width hyphen-minus U+FF0D. (Inside a regex character class.)
+const UNICODE_DASHES = "\\u2010-\\u2015\\u2212\\uFE63\\uFF0D";
+// Any dash a date may use between its parts: the ASCII hyphen or a look-alike.
+const DATE_DASH = `[\\-${UNICODE_DASHES}]`;
+
 const ISO_DATE =
-  "(?:19|20)\\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\\d|3[01])";
+  `(?:19|20)\\d{2}${DATE_DASH}(?:0[1-9]|1[0-2])${DATE_DASH}(?:0[1-9]|[12]\\d|3[01])`;
 const DOTTED_DATE =
   "(?:0[1-9]|[12]\\d|3[01])\\.(?:0[1-9]|1[0-2])\\.(?:19|20)\\d{2}";
+// Day-first with dashes (DD-MM-YYYY) is accepted ONLY with a Unicode dash, so
+// ASCII "01-12-2026" keeps the behaviour it had before (treated as phone-like).
+const UNICODE_DASH = `[${UNICODE_DASHES}]`;
+const DASHED_DATE =
+  `(?:0[1-9]|[12]\\d|3[01])${UNICODE_DASH}(?:0[1-9]|1[0-2])${UNICODE_DASH}(?:19|20)\\d{2}`;
 
 // A date counts only as a whole token: it must not touch other digits, a
 // "+", ".", or "-" before it, nor a digit, "-" or ".digit" after it.
 // (So "2026-12-0123" is not a date.) The single capture group makes
 // String.split() keep the dates in its result.
 const DATE_SPLITTER = new RegExp(
-  `((?<![\\d+.-])(?:${ISO_DATE}|${DOTTED_DATE})(?![\\d-]|\\.\\d))`
+  `((?<![\\d+.-])(?:${ISO_DATE}|${DOTTED_DATE}|${DASHED_DATE})(?![\\d-]|\\.\\d))`
 );
 
 // Checks that a candidate found by DATE_SPLITTER is a REAL calendar date
@@ -54,8 +67,10 @@ const DATE_SPLITTER = new RegExp(
 // It works by building the date and checking that JavaScript did not roll it
 // over into the next month. The years are limited to 1900-2099 by the patterns.
 function isRealCalendarDate(candidate: string): boolean {
-  const iso = candidate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  const dotted = candidate.match(/^(\d{2})\.(\d{2})\.(\d{4})$/);
+  const dashClass = `[\\-${UNICODE_DASHES}]`;
+  const iso = candidate.match(new RegExp(`^(\\d{4})${dashClass}(\\d{2})${dashClass}(\\d{2})$`));
+  // Day-first dates: dotted (01.12.2026) or with Unicode dashes (01–12–2026).
+  const dotted = candidate.match(new RegExp(`^(\\d{2})[.${UNICODE_DASHES}](\\d{2})[.${UNICODE_DASHES}](\\d{4})$`));
 
   let year: number;
   let month: number;
@@ -80,12 +95,11 @@ function isRealCalendarDate(candidate: string): boolean {
 // spaces, dashes, dots or brackets) with a placeholder.
 // Unicode variants are accepted too: any decimal digit (\p{Nd}, which includes
 // full-width digits such as "５５５") and the common dash look-alikes
-// (hyphen U+2010, non-breaking hyphen U+2011, figure dash U+2012, en dash U+2013,
-// em dash U+2014, minus sign U+2212). Dates are still protected because
+// (see UNICODE_DASHES above). Dates are still protected because
 // scrubText() splits the text around real calendar dates before calling this.
 function redactPhoneNumbers(text: string): string {
   return text.replace(
-    /[+\uFF0B]?\p{Nd}[\p{Nd}\s().\-\u2010-\u2014\u2212]{5,}\p{Nd}/gu,
+    new RegExp(`[+\\uFF0B]?\\p{Nd}[\\p{Nd}\\s().\\-${UNICODE_DASHES}]{5,}\\p{Nd}`, "gu"),
     (match) => {
       const digitCount = (match.match(/\p{Nd}/gu) ?? []).length;
       return digitCount >= 7 ? REMOVED_PHONE : match;

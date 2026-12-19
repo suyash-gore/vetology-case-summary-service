@@ -307,6 +307,69 @@ describe("redaction", () => {
       expect(scrub("Range 2026-12-01\u20132026-12-05 3 cm")).toBe("Range 2026-12-01\u20132026-12-05 3 cm");
     });
 
+    // Review fix D3: three more dash look-alikes used between phone digits.
+    const extraSeparators = [
+      ["full-width digits with full-width hyphen-minus U+FF0D", "\uFF15\uFF15\uFF15\uFF0D\uFF10\uFF11\uFF10\uFF0D\uFF10\uFF11\uFF19\uFF19"],
+      ["horizontal bar U+2015", "555\u2015010\u20150199"],
+      ["small hyphen-minus U+FE63", "555\uFE63010\uFE630199"],
+      ["country code with horizontal bar", "+1 555\u2015010\u20150199"],
+      ["full-width digits with ASCII hyphens", "\uFF15\uFF15\uFF15-\uFF10\uFF11\uFF10-\uFF10\uFF11\uFF19\uFF19"]
+    ];
+    for (const [name, phone] of extraSeparators) {
+      it(`redacts a phone written with ${name}`, () => {
+        expect(scrub(`Call ${phone} today, 3 cm mass.`)).toBe("Call [phone removed] today, 3 cm mass.");
+      });
+    }
+
+    // Review fix D1: dates written with Unicode dashes are still dates.
+    describe("dates with Unicode dashes", () => {
+      const keptDates = [
+        "2026\u201312\u201301",   // en dash
+        "2026\u201112\u201101",   // non-breaking hyphen
+        "2026\u201412\u201401",   // em dash
+        "2026\u221212\u221201",   // minus sign
+        "2026\uFF0D12\uFF0D01",   // full-width hyphen-minus
+        "2026\u201512\u201501",   // horizontal bar
+        "2026\uFE6312\uFE6301",   // small hyphen-minus
+        "01\u201312\u20132026",   // day-first, en dash
+        "01\u201112\u20112026",   // day-first, non-breaking hyphen
+        "29\u201302\u20132024"    // leap day
+      ];
+      for (const date of keptDates) {
+        it(`keeps the date ${date} and the measurement after it`, () => {
+          expect(scrub(`Seen ${date}, 3 cm`)).toBe(`Seen ${date}, 3 cm`);
+          expect(scrub(`Seen ${date} 3 cm`)).toBe(`Seen ${date} 3 cm`);
+        });
+      }
+
+      it("redacts impossible dates written with Unicode dashes", () => {
+        expect(scrub("Seen 2026\u201302\u201331 3 cm")).toBe("Seen [phone removed] cm");
+        expect(scrub("Seen 29\u201302\u20132025 3 cm")).toBe("Seen [phone removed] cm");
+        expect(scrub("Seen 2026\u201104\u201131 3 cm")).toBe("Seen [phone removed] cm");
+      });
+
+      it("keeps Unicode-dash date ranges and still redacts phones beside them", () => {
+        expect(scrub("Range 2026\u201312\u201301\u20132026\u201312\u201305 3 cm"))
+          .toBe("Range 2026\u201312\u201301\u20132026\u201312\u201305 3 cm");
+        expect(scrub("Range 2026-12-01\u20132026-12-05")).toBe("Range 2026-12-01\u20132026-12-05");
+        expect(scrub("Seen 2026\u201312\u201301 call 555\u2013010\u20130199 today"))
+          .toBe("Seen 2026\u201312\u201301 call [phone removed] today");
+        expect(scrub("555\u2015010\u20150199 2026\u201312\u201301")).toBe("[phone removed] 2026\u201312\u201301");
+      });
+
+      it("keeps the old behaviour for ASCII day-first dashed numbers (not a recognised date format)", () => {
+        expect(scrub("Seen 01-12-2026 3 cm")).toBe("Seen [phone removed] cm");
+      });
+    });
+
+    it("still preserves ASCII ISO and dotted dates, leap days and measurements", () => {
+      expect(scrub("Study 2026-12-01 3 cm mass")).toBe("Study 2026-12-01 3 cm mass");
+      expect(scrub("Study 01.12.2026 3 cm mass")).toBe("Study 01.12.2026 3 cm mass");
+      expect(scrub("Seen 2024-02-29 3 cm")).toBe("Seen 2024-02-29 3 cm");
+      expect(scrub("Seen 2025-02-29 3 cm")).toBe("Seen [phone removed] cm");
+      expect(scrub("L2\u2013L3, T12-T13, 3\u20134 cm, 5 \u00d7 7 mm")).toBe("L2\u2013L3, T12-T13, 3\u20134 cm, 5 \u00d7 7 mm");
+    });
+
     it("leaves short numbers and ordinary Unicode dashes alone", () => {
       expect(scrub("Mass 3\u20134 cm, L2\u2013L3, 12\u201314 mm")).toBe("Mass 3\u20134 cm, L2\u2013L3, 12\u201314 mm");
       expect(scrub("Size \uFF13 cm")).toBe("Size \uFF13 cm");
