@@ -155,6 +155,18 @@ export function createApp(db: Db, llm: LlmClient) {
 
   // Central error handler (Express 5 forwards errors from async routes here).
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    // Errors from express.json() carry a "type". These are client mistakes, not
+    // server faults, so they get 4xx answers with fixed text (no parser details).
+    const bodyErrorType = (err as { type?: unknown } | null)?.type;
+    if (bodyErrorType === "entity.parse.failed") {
+      res.status(400).json({ error: "Request body is not valid JSON" });
+      return;
+    }
+    if (bodyErrorType === "entity.too.large") {
+      res.status(413).json({ error: "Request body is too large" });
+      return;
+    }
+
     if (err instanceof SummaryError) {
       console.log(`summary failed: ${err.message}`); // messages are fixed text, no case data
       res.status(502).json({ error: err.message });
