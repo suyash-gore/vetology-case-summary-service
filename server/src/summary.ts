@@ -1,6 +1,6 @@
 import type { Db } from "./db";
 import type { LlmClient } from "./llm";
-import { buildModelInput, type ModelInput } from "./redact";
+import { buildModelInput, containsOwnerData, type ModelInput } from "./redact";
 
 // The exact response shape required by the assignment.
 export type SummaryResult = {
@@ -78,6 +78,47 @@ type StoredCase = {
   follow_up_recommended: number | null;
 };
 
+type CallOutcome = "ok" | "invalid_response" | "rejected_pii" | "error";
+
+// Token counts come from the model client; only store them if they are safe non-negative integers.
+function cleanTokens(n: unknown): number | null {
+  return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : null;
+}
+
+// Writes one model_calls row. Every model invocation gets one, including failed and rejected ones.
+// It stores only ids, numbers and a fixed outcome label, never text.
+function recordModelCall(
+  db: Db,
+  clinicId: string,
+  caseId: number,
+  model: string,
+  outcome: CallOutcome,
+  latencyMs: number,
+  inputTokens: unknown,
+  outputTokens: unknown
+): void {
+  db.prepare(
+    `INSERT INTO model_calls
+       (case_id, clinic_id, model, outcome, latency_ms, input_tokens, output_tokens, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    caseId,
+    clinicId,
+    model,
+    outcome,
+    latencyMs,
+    cleanTokens(inputTokens),
+    cleanTokens(outputTokens),
+    new Date().toISOString()
+  );
+}
+
+// Single-flight: while one request is generating a summary for a case, other requests for the
+// same case wait for that same promise instead of calling the model again.
+// This only works inside ONE server process. Several processes sharing one database file could
+// still both call the model; the "AND summary IS NULL" update below means the first stored result wins.
+const inFlight = new WeakMap<Db, Map<string, Promise<SummaryResult | null>>>();
+
 // Returns the summary for one case of one clinic.
 //   - null            -> case not found for THIS clinic (route answers 404)
 //   - cached summary  -> returned straight from the database, no model call
@@ -99,21 +140,77 @@ export async function getOrCreateSummary(
     return { summary: row.summary, followUpRecommended: row.follow_up_recommended === 1 };
   }
 
-  // Cache miss: only redacted data goes to the model.
+  // Cache miss: join a generation already running for this case, or start one.
+  let running = inFlight.get(db);
+  if (!running) {
+    running = new Map();
+    inFlight.set(db, running);
+  }
+  const key = `${clinicId}:${caseId}`;
+  const existing = running.get(key);
+  if (existing) return existing;
+
+  const promise = generateSummary(db, llm, clinicId, caseId, row);
+  running.set(key, promise);
+  try {
+    return await promise;
+  } finally {
+    // Always cleared (success or failure), so a failed call can be retried later.
+    running.delete(key);
+  }
+}
+
+async function generateSummary(
+  db: Db,
+  llm: LlmClient,
+  clinicId: string,
+  caseId: number,
+  row: StoredCase
+): Promise<SummaryResult | null> {
+  // Only redacted data goes to the model.
   const input = buildModelInput(row);
   const started = performance.now();
   let result;
   try {
     result = await llm.complete(SYSTEM_PROMPT, buildUserMessage(input));
   } catch {
+    const latency = Math.round(performance.now() - started);
+    recordModelCall(db, clinicId, caseId, llm.name, "error", latency, null, null);
+    console.log(`model call case=${caseId} model=${llm.name} outcome=error latency=${latency}ms`);
     throw new SummaryError("The summary service is unavailable");
   }
   const latencyMs = Math.round(performance.now() - started);
 
-  const validated = validateSummary(result.text);
+  // Check the reply BEFORE storing or returning it. Failures are still recorded as model calls.
+  let validated: SummaryResult;
+  let outcome: CallOutcome = "ok";
+  let failure: SummaryError | null = null;
+  try {
+    validated = validateSummary(result.text);
+    // A reply that contains the owner's name or phone is rejected, not stored.
+    if (containsOwnerData(result.text, row.owner_name, row.owner_phone)) {
+      outcome = "rejected_pii";
+      failure = new SummaryError("Model response was rejected");
+    }
+  } catch (err) {
+    if (!(err instanceof SummaryError)) {
+      // Unexpected bug (not a bad model reply): still record the call, then let it surface as a 500.
+      recordModelCall(db, clinicId, caseId, llm.name, "error", latencyMs, null, null);
+      throw err;
+    }
+    outcome = "invalid_response";
+    failure = err;
+  }
+  recordModelCall(db, clinicId, caseId, llm.name, outcome, latencyMs, result.inputTokens, result.outputTokens);
+  // Safe log line: ids and numbers only, never case text.
+  console.log(
+    `model call case=${caseId} model=${llm.name} outcome=${outcome} latency=${latencyMs}ms tokens=${(cleanTokens(result.inputTokens) ?? 0) + (cleanTokens(result.outputTokens) ?? 0)}`
+  );
+  if (failure) throw failure;
+  validated = validated!;
 
-  // Store the summary + metrics. "AND summary IS NULL" means that if two requests
-  // raced, the first stored result wins and is never overwritten.
+  // Store the summary + metrics. "AND summary IS NULL" means that if two processes raced,
+  // the first stored result wins and is never overwritten.
   db.prepare(
     `UPDATE cases
         SET summary = ?, follow_up_recommended = ?, summary_model = ?,
@@ -125,16 +222,11 @@ export async function getOrCreateSummary(
     validated.followUpRecommended ? 1 : 0,
     llm.name,
     latencyMs,
-    result.inputTokens,
-    result.outputTokens,
+    cleanTokens(result.inputTokens),
+    cleanTokens(result.outputTokens),
     new Date().toISOString(),
     caseId,
     clinicId
-  );
-
-  // Safe log line: ids and numbers only, never case text.
-  console.log(
-    `model call case=${caseId} model=${llm.name} latency=${latencyMs}ms tokens=${result.inputTokens + result.outputTokens}`
   );
 
   // Read back what is actually stored (handles the race case above).

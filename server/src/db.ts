@@ -17,11 +17,15 @@ export function openDatabase(file: string): Db {
   return db;
 }
 
-// Reads the .sql migration file and runs it.
+// Runs every .sql file in server/migrations, in file-name order (001_, 002_, ...).
+// Each file uses IF NOT EXISTS, so running them again on an existing database is harmless.
 // process.cwd() is the project root because npm scripts run from there.
 function runMigration(db: Db): void {
-  const sqlFile = path.join(process.cwd(), "server", "migrations", "001_create_cases.sql");
-  db.exec(fs.readFileSync(sqlFile, "utf8"));
+  const dir = path.join(process.cwd(), "server", "migrations");
+  const files = fs.readdirSync(dir).filter((f) => f.endsWith(".sql")).sort();
+  for (const file of files) {
+    db.exec(fs.readFileSync(path.join(dir, file), "utf8"));
+  }
 }
 
 // Only seeds when there are no rows, so restarting the server never duplicates data.
