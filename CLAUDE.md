@@ -132,10 +132,11 @@ Do not hide complexity behind unexplained abstractions.
 - `server/src/summary.ts`: system prompt, response validation, caching, metrics.
 - `server/src/redact.ts`: allowlisted model input and scrubbing.
 - `server/src/llm.ts`: `LlmClient` interface, stub, Anthropic client.
-- `server/src/db.ts`, `server/src/seed.ts`, `server/migrations/`: database, seed data, schema.
+- `server/src/db.ts`, `server/src/seed.ts`, `server/migrations/`: database, seed data, schema. Every `.sql` file in `server/migrations/` runs in name order at start-up and must be idempotent (`IF NOT EXISTS`).
+- `client/src/summaryStore.ts`: pure store for per-case summary state (idle / loading / error / done), used by `App.tsx` through `useSyncExternalStore`.
 - `server/src/index.ts`: server start-up (loopback only).
 - `client/src/`: React interface.
-- `server/tests/`: `api`, `redact`, `llm` and `validate` tests; `vitest.config.ts` configures them and `vite.config.ts` is frontend-only.
+- `server/tests/`: `api`, `redact`, `llm`, `validate`, `summaryCalls`, `httpErrors` and `summaryStore` tests; `vitest.config.ts` configures them and `vite.config.ts` is frontend-only.
 
 ### Behaviour to preserve
 
@@ -148,17 +149,21 @@ Do not hide complexity behind unexplained abstractions.
 - The JSON body parser runs before the clinic check. Malformed JSON returns `400` with `Request body is not valid JSON`, and a body over the default 100 KB limit returns `413` with `Request body is too large`. `SummaryError` still returns `502` and any other error returns `500` with `Internal server error`. Do not add parser details to these responses.
 - The local backend binds to `127.0.0.1`; keep the Vite proxy on the same loopback address. The proxy target is fixed at port 3001, so changing `PORT` also needs a change in `vite.config.ts`. `.env` files are not loaded automatically.
 - The current API uses a caller-supplied clinic header for clinic selection. This is not authentication. Any value matching `^[a-z0-9-]{1,50}$` is accepted.
-- Simultaneous uncached requests for the same case may both call the model; the first stored result wins.
+- Simultaneous uncached requests for the same case share one model call inside one process (single-flight in `summary.ts`). Across processes the `AND summary IS NULL` guard keeps the first stored result; do not describe this as multi-process safe.
+- Every model invocation writes a `model_calls` row (`ok`, `invalid_response`, `rejected_pii`, `error`) with latency and tokens and no text. A reply containing the owner's name or phone is rejected with `502` and never stored.
+- The request logger runs before `express.json()` and logs only method, path and final status. Error objects, stacks and bodies are never logged. Any numeric 4xx error status and `URIError` map to a fixed `Bad request` (or `Unsupported request encoding` for 415).
 - Kafka-triggered processing and human review are proposals in `DESIGN.md`, not implemented features.
 
 ### Redaction rules (`server/src/redact.ts`)
 
-- Owner names and name parts of three or more characters are matched at whole-word boundaries. The owner's exact stored phone is removed. Phone-like runs of at least 7 digits are replaced with `[phone removed]`.
-- Phone matching accepts Unicode decimal digits (`\p{Nd}`), whitespace, `.`, brackets, ASCII `-`, and the Unicode dashes U+2010 to U+2015, U+2212, U+FE63 and U+FF0D. Slash, underscore, middle-dot and zero-width separators are deliberately not supported because they risk false positives; adding them needs a design decision.
-- Phone redaction runs only on text between recognised dates. Recognised dates are real calendar dates (leap years included, years 1900 to 2099) in the forms `YYYY-MM-DD` (ASCII or Unicode dashes), day-first `DD.MM.YYYY`, and day-first `DD–MM–YYYY` with a Unicode dash. ASCII `DD-MM-YYYY` is intentionally not recognised. Impossible dates stay subject to phone redaction.
-- Keep one dash list (`UNICODE_DASHES`) shared by the phone and date patterns. Do not weaken the date-splitting step when changing the phone pattern; the date-adjacent regression tests exist for that reason.
-- Known limits, which must not be described as solved: redaction covers only the owner's name and phone-like numbers; long digit runs in clinical text are over-redacted; full-width dates are not recognised; model output is not scrubbed. Do not claim comprehensive PII detection.
+Two tiers. Do not replace them with one broad regex plus exceptions.
+
+- **Guaranteed tier (known data).** Owner name: folded for case, accents, apostrophe and dash look-alikes; whole-word matching of the full name and of parts of three or more characters; two-character parts only directly after a title. Stored owner phone: compared as normalised digits (any formatting, `+`, `00`, Unicode digits).
+- **Heuristic tier (unknown numbers).** Phone-like runs are redacted only if they look like phones (7 to 15 digits; not decimals or ranges, not lists of small numbers, not bound to a following unit; a cue word such as `tel` forces redaction). A unit binds to the last group, so `555-010-0199 3 cm` redacts only the phone.
+- Phone redaction runs only on text between recognised real calendar dates (leap years included, years 1900 to 2099): `YYYY-MM-DD` and variants, `YYYYMMDD`, `D.M.YYYY`, `D.M.YY`, `D/M/YYYY`, `D–M–YYYY` with a Unicode dash. ASCII `DD-MM-YYYY` is intentionally not recognised. Impossible dates stay subject to phone redaction. Keep one dash list (`UNICODE_DASHES`) shared by the phone and date patterns and do not weaken the date-splitting step.
+- `containsOwnerData` is used on model replies; `defuseDelimiters` removes `<findings…>` tag variants.
+- Known limits, which must not be described as solved: redaction covers only the owner's name and phone-like numbers; long clinical identifiers of 7 or more digits are still redacted; full-width dates are not recognised; other personal data in a model reply is not detected. Do not claim comprehensive PII detection.
 
 ### Verification
 
-Take current numbers from actual command output. When this file was last updated the suite contained 126 tests in four files (the per-file breakdown is in `README.md`); `npm test`, `npx tsc --noEmit`, `npm run build` and `git diff --check` all passed. The tests use the stub or fake model clients and in-memory SQLite.
+Take current numbers from actual command output. When this file was last updated the suite contained 214 tests in seven files (the per-file breakdown is in `README.md`); `npm test`, `npx tsc --noEmit`, `npm run build` and `git diff --check` all passed. The tests use the stub or fake model clients and in-memory SQLite.

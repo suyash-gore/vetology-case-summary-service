@@ -90,9 +90,22 @@ At `0983d89` the suite had **126 tests** (API 25, redaction 83, LLM 4, validatio
 
 Observed and deliberately left unchanged: chained numeric ranges of seven or more digits (for example `10–20–30–40 mm`) are redacted as phone numbers; full-width dates are not recognised; slash, underscore, middle-dot and zero-width separators are not matched, because supporting them risks false positives and needs its own design decision.
 
-## 9. Verified test milestones
+## 9. Fifth review cycle: redaction strategy, call records, error handling and frontend state
 
-Test counts were obtained by running `vitest run` against each commit on 2026-12-19, using the current dependency installation. They were not copied from earlier documentation.
+Twelve observations were checked first against the baseline code (`6d1b589`); the defects were reproduced with probes, and mutation tests showed the old suite still passed 126 of 126 when the case-insensitive name flag, stored-phone matching, the first-writer guard or the log-safety rules were removed. Work was done in four pushed checkpoints on `fix/fifth-feedback-remediation`:
+
+1. **Redaction (`dcea0dd`).** Replaced the single broad phone pattern with two tiers: guaranteed matching of the stored owner name and normalised-digit phone, and a selective heuristic for unknown numbers that keeps decimals, ranges, small-number lists and unit-bound numbers. Added curly-apostrophe, hyphenated and title-only short-name handling, more date formats (`15.1.2026`, `01.12.26`, `2026.12.01`, `YYYYMMDD`) and `<findings …>` / `</findings/>` delimiter variants. One existing assertion changed: `Seen 01-12-2026 3 cm` now gives `Seen [phone removed] 3 cm` because a trailing measurement digit is kept; the date-like number is still redacted.
+2. **Model calls (`d933a63`).** Migration `002_create_model_calls.sql` and ordered migration execution; a `model_calls` row for every invocation (ok, error, invalid, rejected); replies containing the owner's name or phone are rejected before storage; in-process single-flight. Regression tests fail when single-flight, the `summary IS NULL` guard or the reply check is removed (checked by mutation).
+3. **HTTP errors and logging (`e0d3933`).** Logger moved before the body parser; malformed URL encoding, unknown charset and unsupported encoding return 4xx with fixed messages; tests fail if error objects, stacks or bodies are logged.
+4. **Frontend (`19f69fb`).** Summary state moved into `summaryStore.ts`, so loading and error states survive changing clinic, filter or page and a running case is never requested twice.
+
+A live check with the real server on loopback (stub model) confirmed identical responses for five simultaneous requests, `404` for another clinic's case, and the fixed 4xx responses and log lines above. The stub answers too quickly for that check to prove overlap; the overlap is proven by the automated test with a delayed model. The Anthropic path was not exercised.
+
+Observed and left unchanged: single-flight works inside one process only; component-level frontend behaviour is not covered by automated tests.
+
+## 10. Verified test milestones
+
+Test counts up to `0983d89` were obtained by running `vitest run` against each commit on 2026-12-19; the later rows are the counts observed at each pushed checkpoint of the fifth review cycle, using the current dependency installation. They were not copied from earlier documentation.
 
 | Commit | Milestone | Test files | Tests |
 |---|---|---:|---:|
@@ -102,18 +115,22 @@ Test counts were obtained by running `vitest run` against each commit on 2026-12
 | `b0189b6` | Redaction and validation hardening (PR #4) | 4 | 50 |
 | `17575a2` | Date-aware phone redaction (PR #5) | 4 | 92 |
 | `0983d89` | JSON errors and Unicode hardening (PR #6) | 4 | 126 |
+| `dcea0dd` | Redaction strategy rewrite | 4 | 186 |
+| `d933a63` | Model-call records, reply rejection, single-flight | 5 | 198 |
+| `e0d3933` | Request logging and 4xx handling | 6 | 206 |
+| `19f69fb` | Frontend summary store | 7 | 214 |
 
-## 10. Current status
+## 11. Current status
 
-State of `main` at `0983d89` (documentation updates after that commit are not part of this table):
+State of branch `fix/fifth-feedback-remediation` (not yet merged) at the time of the documentation update:
 
-- **Verified on 2026-12-19 (Linux, Node.js 22.23.5, npm 10.9.9):** `npm test` passed 126 of 126 tests; `npx tsc --noEmit`, `npm run build` and `git diff --check` passed.
-- **Author-reported, not independently verified (Windows 11, Node.js 24.18.0, npm 11.16.0):** `npm ci` installed 173 packages, audited 174 and reported zero vulnerabilities; the test suite, TypeScript check, build and `git diff --check` passed.
+- **Verified on 2026-12-21 (Linux):** `npm test` passed 214 of 214 tests in seven files; `npx tsc --noEmit`, `npm run build` and `git diff --check` passed.
+- **Author-reported for the earlier 126-test state only (Windows 11, Node.js 24.18.0, npm 11.16.0):** not repeated for this branch.
 - The real Anthropic API path has never been run against the live service; automated tests use the stub and fake model clients.
 - The quality and clinical accuracy of real-model summaries have not been evaluated, and the stub's follow-up heuristic is not clinically validated.
 - `X-Clinic-Id` selects a clinic and is not authentication.
 - Redaction targets the owner's name and phone-like numbers only; it is not comprehensive PII detection.
-- Simultaneous first-time requests for the same case may each call the model; the first stored result wins.
+- Simultaneous first-time requests for the same case share one model call within a single process; several processes could still each call the model and the first stored result wins.
 - Kafka-triggered processing and human review are proposals in `DESIGN.md`, not implemented features.
 
 The full list of limitations and next steps is in `README.md`.
