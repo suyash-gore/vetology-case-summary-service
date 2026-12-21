@@ -21,9 +21,8 @@ type ListRow = {
 // so tests can pass an in-memory database and a fake model.
 export function createApp(db: Db, llm: LlmClient) {
   const app = express();
-  app.use(express.json());
-
-  // Safe request log: method, path, status, time. Never bodies, headers or query data.
+  // Safe request log: method, path, final status, time. Never bodies, headers, query data or errors.
+  // It is registered BEFORE the body parser so requests the parser rejects are logged too.
   app.use((req, res, next) => {
     const started = Date.now();
     res.on("finish", () => {
@@ -32,6 +31,8 @@ export function createApp(db: Db, llm: LlmClient) {
     });
     next();
   });
+
+  app.use(express.json());
 
   // Every /cases route needs the X-Clinic-Id header. The value is saved in res.locals
   // and every database query below filters by it.
@@ -164,6 +165,17 @@ export function createApp(db: Db, llm: LlmClient) {
     }
     if (bodyErrorType === "entity.too.large") {
       res.status(413).json({ error: "Request body is too large" });
+      return;
+    }
+
+    // Other client mistakes (bad URL encoding, unsupported charset or Content-Encoding) carry a
+    // 4xx status. Answer with that class of error and fixed text, never the library's message.
+    const status = (err as { status?: unknown; statusCode?: unknown } | null);
+    const code = typeof status?.status === "number" ? status.status : status?.statusCode;
+    if (err instanceof URIError || (typeof code === "number" && code >= 400 && code < 500)) {
+      const clientCode = err instanceof URIError ? 400 : (code as number);
+      const message = clientCode === 415 ? "Unsupported request encoding" : "Bad request";
+      res.status(clientCode).json({ error: message });
       return;
     }
 
