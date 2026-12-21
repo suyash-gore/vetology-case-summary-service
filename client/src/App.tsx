@@ -1,31 +1,30 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { fetchCases, generateSummary } from "./api";
-import type { CaseItem, CaseList, SummaryResult } from "./api";
+import type { CaseItem, CaseList } from "./api";
+import { createSummaryStore } from "./summaryStore";
 
 const CLINICS = ["clinic-a", "clinic-b"];
 
-// One table row. It keeps its own summary state: idle / loading / error / done.
-function CaseRow({ item, clinicId }: { item: CaseItem; clinicId: string }) {
-  // If the server already has a cached summary, start in the "done" state.
-  const [result, setResult] = useState<SummaryResult | null>(
-    item.summary !== null && item.followUpRecommended !== null
-      ? { summary: item.summary, followUpRecommended: item.followUpRecommended }
-      : null
-  );
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+// Summary state (idle / loading / error / done) lives in this store, not inside each row,
+// so it survives changing the clinic, filter or page, and one case never gets two requests.
+const summaryStore = createSummaryStore(generateSummary);
 
-  async function handleGenerate() {
-    setLoading(true);
-    setError(null);
-    try {
-      setResult(await generateSummary(clinicId, item.id));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Something went wrong");
-    } finally {
-      setLoading(false);
-    }
-  }
+// One table row.
+function CaseRow({ item, clinicId }: { item: CaseItem; clinicId: string }) {
+  const state = useSyncExternalStore(
+    summaryStore.subscribe,
+    () => summaryStore.getState(clinicId, item.id)
+  );
+
+  // A summary the server already cached (from the list) counts as done.
+  const result =
+    state.status === "done"
+      ? state.result
+      : item.summary !== null && item.followUpRecommended !== null
+        ? { summary: item.summary, followUpRecommended: item.followUpRecommended }
+        : null;
+  const loading = state.status === "loading";
+  const error = state.status === "error" ? state.message : null;
 
   return (
     <tr>
@@ -35,11 +34,11 @@ function CaseRow({ item, clinicId }: { item: CaseItem; clinicId: string }) {
       <td>{new Date(item.createdAt).toLocaleDateString()}</td>
       <td>
         {result === null && (
-          <button onClick={handleGenerate} disabled={loading}>
+          <button onClick={() => void summaryStore.request(clinicId, item.id)} disabled={loading}>
             {loading ? "Generating…" : error ? "Retry" : "Generate summary"}
           </button>
         )}
-        {error && <p className="error" role="alert">{error}</p>}
+        {error && !loading && <p className="error" role="alert">{error}</p>}
         {result && (
           <div className="summary">
             <p>{result.summary}</p>
