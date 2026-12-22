@@ -276,7 +276,7 @@ Tests use an in-memory SQLite database and fake or stub model clients, so they n
 - `npm run build`: passed.
 - `git diff --check`: passed.
 
-**Verified by the author on Windows (Windows 11, Node.js 24.18.0, npm 11.16.0) at the earlier commit `f19fda6` (215 tests; not repeated for the 227-test state):** `npx.cmd vitest run server/tests/summaryStore.test.ts` 9 of 9 passed; `npm.cmd test` 215 of 215 passed across 7 files; `npx.cmd tsc --noEmit`, `npm.cmd run build` and `git diff --check` passed; `git status --short --branch` was clean and in sync with the remote branch. An earlier Windows run (before this cycle) reported `npm ci` with zero vulnerabilities; it was not repeated here. These are the author's reported results, not re-run by Claude Code.
+**Verified by the author on Windows (Windows 11, Node.js 24.18.0, npm 11.16.0) at commit `3bc0d13` (author-reported, not re-run by Claude Code):** `npx.cmd vitest run server/tests/summaryClaims.test.ts` 5 of 5; `npx.cmd vitest run server/tests/App.test.tsx` 7 of 7; `npm.cmd test` 227 of 227 across 9 files; `npx.cmd tsc --noEmit`, `npm.cmd run build` and `git diff --check` passed; working tree clean and the branch synchronised with origin. Dependencies on that machine were installed with `npm install --ignore-scripts` after `jsdom` was reported missing; a fresh Windows `npm ci` was **not** tested for this commit. The Vite configuration-loader warning appeared during the tests and build and did not block them. An earlier Windows run at `f19fda6` (215 tests) also passed.
 
 | Area | Status |
 |---|---|

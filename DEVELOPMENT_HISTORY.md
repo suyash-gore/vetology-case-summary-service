@@ -125,14 +125,15 @@ Test counts up to `0983d89` were obtained by running `vitest run` against each c
 | `e0d3933` | Request logging and 4xx handling | 6 | 206 |
 | `19f69fb` | Frontend summary store | 7 | 214 |
 | `f19fda6` | Synchronous-failure retry fix and regression test | 7 | 215 |
-| (this change) | Cross-process claims and `App` component tests | 9 | 227 |
+| `3bc0d13` | Cross-process summary claims and React component tests | 9 | 227 |
 
 ## 11. Current status
 
 State of branch `fix/fifth-feedback-remediation` (not yet merged) at the time of the documentation update:
 
 - **Run in the Claude Code Linux session on 2026-12-22 (from command output):** `npm test` passed 227 of 227 tests in nine files; `npx tsc --noEmit`, `npm run build` and `git diff --check` passed.
-- **Verified by the author on Windows at `f19fda6` (Node.js 24.18.0, npm 11.16.0; author-reported):** summary-store tests 9 of 9; `npm.cmd test` 215 of 215 across 7 files; `npx.cmd tsc --noEmit`, `npm.cmd run build` and `git diff --check` passed; working tree clean and in sync with the remote branch.
+- **Verified by the author on Windows (Windows 11, Node.js 24.18.0, npm 11.16.0) at `3bc0d13` (author-reported, not re-run by Claude Code):** `npx.cmd vitest run server/tests/summaryClaims.test.ts` 5 of 5; `npx.cmd vitest run server/tests/App.test.tsx` 7 of 7; `npm.cmd test` 227 of 227 across 9 files; `npx.cmd tsc --noEmit`, `npm.cmd run build` and `git diff --check` passed; working tree clean and the branch synchronised with origin. Dependencies on that machine were installed with `npm install --ignore-scripts` after `jsdom` was reported missing; a fresh Windows `npm ci` was **not** tested for this commit. The Vite configuration-loader warning appeared during the tests and build and did not block them.
+- Earlier author-verified Windows run at `f19fda6` (215 tests in 7 files): summary-store tests 9 of 9, `npm.cmd test`, `npx.cmd tsc --noEmit`, `npm.cmd run build` and `git diff --check` passed.
 - Not validated: the real Anthropic API, real-model summary quality, a real browser, and behaviour across separate databases or network file systems.
 - The real Anthropic API path has never been run against the live service; automated tests use the stub and fake model clients.
 - The quality and clinical accuracy of real-model summaries have not been evaluated, and the stub's follow-up heuristic is not clinically validated.
