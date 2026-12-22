@@ -166,4 +166,4 @@ Two tiers. Do not replace them with one broad regex plus exceptions.
 
 ### Verification
 
-Take current numbers from actual command output. When this file was last updated the suite contained 214 tests in seven files (the per-file breakdown is in `README.md`); `npm test`, `npx tsc --noEmit`, `npm run build` and `git diff --check` all passed. The tests use the stub or fake model clients and in-memory SQLite.
+Take current numbers from actual command output. When this file was last updated the suite contained 215 tests in seven files (the per-file breakdown is in `README.md`); `npm test`, `npx tsc --noEmit`, `npm run build` and `git diff --check` all passed. The tests use the stub or fake model clients and in-memory SQLite.

@@ -54,22 +54,27 @@ export default function App() {
   const [clinicId, setClinicId] = useState(CLINICS[0]);
   const [status, setStatus] = useState(""); // "" means all statuses
   const [page, setPage] = useState(1);
-  const [data, setData] = useState<CaseList | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  // The loaded list remembers WHICH clinic/status/page it belongs to. Without this, the first
+  // render after a change would still show the previous selection's rows under the new selection.
+  const selection = `${clinicId}|${status}|${page}`;
+  const [loaded, setLoaded] = useState<{ selection: string; list: CaseList | null; error: string | null } | null>(null);
   const [reloadCounter, setReloadCounter] = useState(0); // bump to retry
+
+  // Only data that matches the current selection is ever displayed.
+  const current = loaded !== null && loaded.selection === selection ? loaded : null;
+  const data = current?.list ?? null;
+  const error = current?.error ?? null;
+  const loading = current === null; // nothing for this selection yet (or a retry has cleared it)
 
   // Reload the list whenever the clinic, filter or page changes.
   useEffect(() => {
     let cancelled = false; // ignore answers that arrive after we moved on
-    setLoading(true);
-    setError(null);
+    setLoaded(null); // show "Loading…" and hide the old data/error while retrying
     fetchCases(clinicId, status, page)
-      .then((list) => { if (!cancelled) setData(list); })
-      .catch((err: Error) => { if (!cancelled) { setData(null); setError(err.message); } })
-      .finally(() => { if (!cancelled) setLoading(false); });
+      .then((list) => { if (!cancelled) setLoaded({ selection, list, error: null }); })
+      .catch((err: Error) => { if (!cancelled) setLoaded({ selection, list: null, error: err.message }); });
     return () => { cancelled = true; };
-  }, [clinicId, status, page, reloadCounter]);
+  }, [clinicId, status, page, reloadCounter, selection]);
 
   return (
     <main>

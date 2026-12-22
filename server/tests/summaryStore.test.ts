@@ -77,6 +77,21 @@ describe("summary store", () => {
     expect(store.getState("a", 1).status).toBe("error");
   });
 
+  it("a synchronous throw does not leave a stale request, so a retry calls generate again", async () => {
+    let calls = 0;
+    const generate = vi.fn((): Promise<SummaryResult> => {
+      calls++;
+      if (calls === 1) throw new Error("sync failure");
+      return Promise.resolve(RESULT);
+    });
+    const store = createSummaryStore(generate);
+    await store.request("a", 1);
+    expect(store.getState("a", 1).status).toBe("error");
+    await store.request("a", 1);
+    expect(generate).toHaveBeenCalledTimes(2);
+    expect(store.getState("a", 1)).toEqual({ status: "done", result: RESULT });
+  });
+
   it("does not call again once done", async () => {
     const { generate, pending } = manual();
     const store = createSummaryStore(generate);

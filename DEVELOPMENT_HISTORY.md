@@ -124,7 +124,7 @@ Test counts up to `0983d89` were obtained by running `vitest run` against each c
 
 State of branch `fix/fifth-feedback-remediation` (not yet merged) at the time of the documentation update:
 
-- **Verified on 2026-12-21 (Linux):** `npm test` passed 214 of 214 tests in seven files; `npx tsc --noEmit`, `npm run build` and `git diff --check` passed.
+- **Verified on 2026-12-21 (Linux):** `npm test` passed 215 of 215 tests in seven files; `npx tsc --noEmit`, `npm run build` and `git diff --check` passed.
 - **Author-reported for the earlier 126-test state only (Windows 11, Node.js 24.18.0, npm 11.16.0):** not repeated for this branch.
 - The real Anthropic API path has never been run against the live service; automated tests use the stub and fake model clients.
 - The quality and clinical accuracy of real-model summaries have not been evaluated, and the stub's follow-up heuristic is not clinically validated.

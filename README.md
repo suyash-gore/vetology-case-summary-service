@@ -251,7 +251,7 @@ npm run build
 
 (PowerShell: `npm.cmd test`, `npx.cmd tsc --noEmit`, `npm.cmd run build`.)
 
-The suite has **214 tests in seven files** (counts from `vitest run`):
+The suite has **215 tests in seven files** (counts from `vitest run`):
 
 | File | Tests | Covers |
 |---|---:|---|
@@ -261,7 +261,7 @@ The suite has **214 tests in seven files** (counts from `vitest run`):
 | `server/tests/validate.test.ts` | 14 | accepted and rejected model-response shapes |
 | `server/tests/summaryCalls.test.ts` | 12 | migrations; five simultaneous requests make one model call and one record; failure sharing and retry; first stored summary is not overwritten; a `model_calls` row for success, thrown error, invalid and rejected replies; owner name or phone in a reply is rejected and not stored |
 | `server/tests/httpErrors.test.ts` | 8 | malformed URL encoding, unknown charset, unsupported or corrupt `Content-Encoding` return 4xx with fixed messages; `400`, `413` and `500` unchanged; request log has the final status; no bodies, error objects or stack traces are logged |
-| `server/tests/summaryStore.test.ts` | 8 | frontend summary store: loading survives navigation, no second request for an in-progress case, failures end in an error state and can be retried, per-clinic and per-case separation |
+| `server/tests/summaryStore.test.ts` | 9 | frontend summary store: loading survives navigation, no second request for an in-progress case, failures (including a synchronous throw) end in an error state and can be retried, per-clinic and per-case separation |
 
 Tests use an in-memory SQLite database and fake or stub model clients, so they need no API key and make no network calls. Only the frontend summary store (a plain TypeScript module) has automated tests; the React components themselves do not.
 
@@ -269,7 +269,7 @@ Tests use an in-memory SQLite database and fake or stub model clients, so they n
 
 The following were run on 2026-12-21 on the current code (Linux, Node.js 22.23.5, npm 10.9.9):
 
-- `npm test`: 214 of 214 passed (7 files).
+- `npm test`: 215 of 215 passed (7 files).
 - `npx tsc --noEmit`: passed.
 - `npm run build`: passed.
 - `git diff --check`: passed.

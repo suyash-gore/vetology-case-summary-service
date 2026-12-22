@@ -51,6 +51,10 @@ export function createSummaryStore(
       if (states.get(key)?.status === "done") return Promise.resolve();
 
       setState(key, { status: "loading" });
+      // If generate() throws synchronously, the async function below finishes (and its
+      // finally block runs) before this function can register the promise. "finished"
+      // stops us storing an already-settled promise that would block every retry.
+      let finished = false;
       const promise = (async () => {
         try {
           const result = await generate(clinicId, caseId);
@@ -63,9 +67,10 @@ export function createSummaryStore(
         } finally {
           // Whatever happened, the request is over, so "loading" can never get stuck.
           running.delete(key);
+          finished = true;
         }
       })();
-      running.set(key, promise);
+      if (!finished) running.set(key, promise);
       return promise;
     }
   };
