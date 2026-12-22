@@ -22,12 +22,12 @@ describe("client mistakes return 4xx with fixed messages", () => {
     expect(res.body).toEqual({ error: "Bad request" });
   });
 
-  it("an unknown charset is a 4xx, not 500", async () => {
+  it("an unknown charset is 415 with a fixed message, not 500", async () => {
     const res = await request(createApp(db, stubLlm))
       .post("/cases/1/summary").set(A)
       .set("Content-Type", "application/json; charset=foo").send("{}");
-    expect(res.status).toBeGreaterThanOrEqual(400);
-    expect(res.status).toBeLessThan(500);
+    expect(res.status).toBe(415);
+    expect(res.body).toEqual({ error: "Unsupported request encoding" });
     expect(JSON.stringify(res.body)).not.toMatch(/foo|charset/i);
   });
 

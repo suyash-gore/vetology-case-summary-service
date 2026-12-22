@@ -101,7 +101,9 @@ Twelve observations were checked first against the baseline code (`6d1b589`); th
 
 A live check with the real server on loopback (stub model) confirmed identical responses for five simultaneous requests, `404` for another clinic's case, and the fixed 4xx responses and log lines above. The stub answers too quickly for that check to prove overlap; the overlap is proven by the automated test with a delayed model. The Anthropic path was not exercised.
 
-Observed and left unchanged: single-flight works inside one process only; component-level frontend behaviour is not covered by automated tests.
+5. **Follow-up fixes (`f19fda6`).** If `generate()` threw synchronously, the wrapper settled before `request()` registered its promise, leaving a finished promise in the `running` map that blocked every retry; a `finished` flag now prevents that, and a regression test (synchronous throw on the first call, success on the second) checks that the retry calls `generate()` again and reaches `done`. In `App.tsx` the first render after a clinic, filter or page change showed the previous list under the new selection; the loaded list and error are now stored with their selection and only matching data is shown. The unknown-charset test was tightened to assert exactly `415` and the fixed message (implementation unchanged). The suite is then 215 tests in 7 files.
+
+Observed and left unchanged: single-flight works inside one process only. The stale-list fix and summary state across navigation have no component-level test: no `jsdom`, `happy-dom` or Testing Library is installed, so one would need a new dependency and configuration change. The evidence is the store tests, the type-check and the production build.
 
 ## 10. Verified test milestones
 
@@ -119,13 +121,15 @@ Test counts up to `0983d89` were obtained by running `vitest run` against each c
 | `d933a63` | Model-call records, reply rejection, single-flight | 5 | 198 |
 | `e0d3933` | Request logging and 4xx handling | 6 | 206 |
 | `19f69fb` | Frontend summary store | 7 | 214 |
+| `f19fda6` | Synchronous-failure retry fix and regression test | 7 | 215 |
 
 ## 11. Current status
 
 State of branch `fix/fifth-feedback-remediation` (not yet merged) at the time of the documentation update:
 
-- **Verified on 2026-12-21 (Linux):** `npm test` passed 215 of 215 tests in seven files; `npx tsc --noEmit`, `npm run build` and `git diff --check` passed.
-- **Author-reported for the earlier 126-test state only (Windows 11, Node.js 24.18.0, npm 11.16.0):** not repeated for this branch.
+- **Run in the Claude Code Linux session on 2026-12-21 (from command output):** `npm test` passed 215 of 215 tests in seven files; `npx tsc --noEmit`, `npm run build` and `git diff --check` passed.
+- **Verified by the author on Windows at `f19fda6` (Node.js 24.18.0, npm 11.16.0; author-reported):** summary-store tests 9 of 9; `npm.cmd test` 215 of 215 across 7 files; `npx.cmd tsc --noEmit`, `npm.cmd run build` and `git diff --check` passed; working tree clean and in sync with the remote branch.
+- Not validated: the real Anthropic API, real-model summary quality, and React component-level navigation behaviour (no component tests).
 - The real Anthropic API path has never been run against the live service; automated tests use the stub and fake model clients.
 - The quality and clinical accuracy of real-model summaries have not been evaluated, and the stub's follow-up heuristic is not clinically validated.
 - `X-Clinic-Id` selects a clinic and is not authentication.

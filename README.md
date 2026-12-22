@@ -263,23 +263,23 @@ The suite has **215 tests in seven files** (counts from `vitest run`):
 | `server/tests/httpErrors.test.ts` | 8 | malformed URL encoding, unknown charset, unsupported or corrupt `Content-Encoding` return 4xx with fixed messages; `400`, `413` and `500` unchanged; request log has the final status; no bodies, error objects or stack traces are logged |
 | `server/tests/summaryStore.test.ts` | 9 | frontend summary store: loading survives navigation, no second request for an in-progress case, failures (including a synchronous throw) end in an error state and can be retried, per-clinic and per-case separation |
 
-Tests use an in-memory SQLite database and fake or stub model clients, so they need no API key and make no network calls. Only the frontend summary store (a plain TypeScript module) has automated tests; the React components themselves do not.
+Tests use an in-memory SQLite database and fake or stub model clients, so they need no API key and make no network calls. Only the frontend summary store (a plain TypeScript module) has automated tests; the React components do not, because no DOM test environment is installed (see Verification status).
 
 ## Verification status
 
-The following were run on 2026-12-21 on the current code (Linux, Node.js 22.23.5, npm 10.9.9):
+**Run in the Claude Code Linux session on 2026-12-21 (Node.js 22.23.5, npm 10.9.9), from actual command output at commit `f19fda6`:**
 
 - `npm test`: 215 of 215 passed (7 files).
 - `npx tsc --noEmit`: passed.
 - `npm run build`: passed.
 - `git diff --check`: passed.
 
-**Author-reported (Windows 11, Node.js 24.18.0, npm 11.16.0; not independently verified):** `npm ci` installed 173 packages, audited 174 and reported zero vulnerabilities; the earlier 126-test suite, TypeScript check, production build and `git diff --check` passed.
+**Verified by the author on Windows (Windows 11, Node.js 24.18.0, npm 11.16.0) at commit `f19fda6`:** `npx.cmd vitest run server/tests/summaryStore.test.ts` 9 of 9 passed; `npm.cmd test` 215 of 215 passed across 7 files; `npx.cmd tsc --noEmit`, `npm.cmd run build` and `git diff --check` passed; `git status --short --branch` was clean and in sync with the remote branch. An earlier Windows run (before this cycle) reported `npm ci` with zero vulnerabilities; it was not repeated here. These are the author's reported results, not re-run by Claude Code.
 
 | Area | Status |
 |---|---|
 | Clinic isolation, validation, caching, metrics, redaction, error handling | Implemented and covered by automated tests |
-| React interface | Implemented; the summary-state store is tested, the components are not |
+| React interface | Implemented; the summary-state store is tested. The components, including that navigation shows no stale list data and keeps summary state, are **not** covered by automated tests; the evidence is the store tests plus type-check and build. No component-level test environment (`jsdom`, `happy-dom` or Testing Library) is installed, and adding one is a new dependency and a vitest configuration change. |
 | Real Anthropic API path | Implemented, **never run against the live API**, not covered by tests. Needs verification with a valid key. |
 | Quality and accuracy of real-model summaries | Not evaluated |
 | `followUpRecommended` | Keyword heuristic in the stub; decided by the model otherwise. Not clinically validated. |
