@@ -19,6 +19,7 @@ With an Anthropic API key the service asks an Anthropic model to write the summa
 - [Prompt-injection safeguards](#prompt-injection-safeguards)
 - [Tests and build](#tests-and-build)
 - [Verification status](#verification-status)
+- [How Claude Code was used](#how-claude-code-was-used)
 - [Limitations](#limitations)
 - [What I would do next](#what-i-would-do-next)
 
@@ -88,14 +89,16 @@ Never commit API keys or other secrets. `.env` and `.env.*` (except `.env.exampl
 | Path | Purpose |
 |---|---|
 | `server/migrations/001_create_cases.sql` | Creates the `cases` table and index. |
-| `server/src/db.ts`, `server/src/seed.ts` | Open SQLite, run the migration, insert 20 fictional cases (12 for `clinic-a`, 8 for `clinic-b`) when the table is empty. |
+| `server/src/db.ts`, `server/src/seed.ts` | Open SQLite, run the migrations, insert 20 fictional cases (12 for `clinic-a`, 8 for `clinic-b`) when the table is empty. |
 | `server/src/app.ts` | Express app: request logging, `X-Clinic-Id` validation, routes, input validation and the central error handler. The database and LLM client are arguments to `createApp`, so tests inject an in-memory database and fake models. |
 | `server/src/summary.ts` | System prompt, model-response validation, caching and metrics (`getOrCreateSummary`). |
 | `server/src/redact.ts` | Builds the allowlisted model input and scrubs owner details from the findings. |
 | `server/src/llm.ts` | `LlmClient` interface, the offline stub and the Anthropic client (plain `fetch`, no SDK). |
 | `server/src/index.ts` | Starts the server on `127.0.0.1`. |
 | `client/src/` | React app: `api.ts` (requests and the clinic header), `App.tsx` (list, filters, pagination, per-row summary states). |
-| `server/tests/` | Vitest tests (`api`, `redact`, `llm`, `validate`). |
+| `server/migrations/` | `001_create_cases.sql`, `002_create_model_calls.sql` and `003_create_summary_claims.sql`; every `.sql` file runs in name order at start-up. |
+| `client/src/summaryStore.ts` | Pure store holding each case's summary state (idle / loading / error / done) outside the table rows. |
+| `server/tests/` | Vitest tests (`api`, `redact`, `llm`, `validate`, `summaryCalls`, `httpErrors`, `summaryStore`). |
 | `vitest.config.ts` | Backend test configuration. `vite.config.ts` is only for the frontend (its root is `client`). |
 | `DESIGN.md` | Proposed designs (Kafka idempotency, human review). Not implemented. |
 | `DEVELOPMENT_HISTORY.md` | How the project developed. |
@@ -137,7 +140,10 @@ Every error produced by the application is JSON of the form `{ "error": "<fixed 
 | `400` | Request body is not valid JSON | `Request body is not valid JSON` |
 | `413` | Request body is larger than the JSON body limit | `Request body is too large` |
 | `404` | Case does not exist **or belongs to another clinic** | `Case not found` |
-| `502` | The model call failed or returned an unusable answer | for example `The summary service is unavailable` or `Model response was not valid JSON` |
+| `400` | Malformed URL encoding (`/cases/%E0%A4%A/summary`), an unsupported or corrupt request `Content-Encoding` (for example `br`, or garbled `gzip`), and any other client error Express reports as 400 | `Bad request` |
+| `415` | Unsupported charset in `Content-Type` (for example `charset=foo`) | `Unsupported request encoding` |
+| other `4xx` | Any other client error that carries its own 4xx status keeps that status | `Bad request` (`Unsupported request encoding` for 415) |
+| `502` | The model call failed, returned an unusable answer, or returned owner data | for example `The summary service is unavailable`, `Model response was not valid JSON` or `Model response was rejected` |
 | `500` | Any other unexpected error | `Internal server error` |
 
 Notes:
@@ -149,19 +155,21 @@ Notes:
 
 ### Request logging
 
-Each request logs its method, path (without the query string), status and duration. A successful model call logs the case ID, model name, latency and total tokens. Failures log only the fixed error message. Bodies, headers, owner details and findings are never logged.
+Each request logs its method, path (without the query string), final status and duration. The logger is registered before the body parser, so requests the parser rejects (`400`, `413`, `415`) are logged too. Every model call logs the case ID, model name, outcome (`ok`, `invalid_response`, `rejected_pii` or `error`), latency and total tokens. Failures log only fixed messages. Bodies, headers, owner details, findings, error objects and stack traces are never logged; a test fails if they are.
 
 ## Database
 
 SQLite through `better-sqlite3`. `openDatabase` in `server/src/db.ts`:
 
 1. Creates the `data/` directory if needed and opens `data/cases.db` (tests use `:memory:`).
-2. Runs `server/migrations/001_create_cases.sql`, which uses `CREATE TABLE IF NOT EXISTS` and `CREATE INDEX IF NOT EXISTS`, so running it on every start is safe. The migration path is relative to the current working directory, so start the server from the project root (the npm scripts do).
+2. Runs every `.sql` file in `server/migrations/` in file-name order (`001_create_cases.sql`, `002_create_model_calls.sql`, then `003_create_summary_claims.sql`), as `runMigration()` does. Each file uses `CREATE TABLE IF NOT EXISTS` and `CREATE INDEX IF NOT EXISTS`, so running them all on every start is safe; there is no applied-migrations table. The migrations directory is resolved relative to the current working directory, so start the server from the project root (the npm scripts do).
 3. Inserts the 20 seed cases in one transaction, but only if the `cases` table is empty, so restarting never duplicates data.
 
 The `cases` table holds `id`, `clinic_id`, `species`, `patient_name`, `owner_name`, `owner_phone`, `radiology_findings`, `status` (constrained to `draft` or `final`) and `created_at`, plus nullable cache columns: `summary`, `follow_up_recommended`, `summary_model`, `summary_latency_ms`, `summary_input_tokens`, `summary_output_tokens` and `summary_created_at`. An index on `(clinic_id, created_at DESC)` supports the list query. Every query that reads or changes a case includes `clinic_id`.
 
-The generated summary is stored on the case row. The update only applies while `summary IS NULL`, so if two requests race the first stored result wins and is returned to both.
+The generated summary is stored on the case row. The update only applies while `summary IS NULL`, so if two writers race the first stored result wins and is returned to both.
+
+`model_calls` (migration `002_create_model_calls.sql`) holds one row for **every** model invocation: `case_id`, `clinic_id`, `model`, `outcome` (`ok`, `invalid_response`, `rejected_pii`, `error`), `latency_ms`, nullable `input_tokens` and `output_tokens` (null when not reported or not a safe non-negative integer) and `created_at`. It stores no text. Migrations are idempotent (`IF NOT EXISTS`) and all run in file-name order each time the database is opened; there is no applied-migrations table.
 
 To reset the local database, stop the server and delete `data/cases.db`; it is recreated and re-seeded on the next start. The `.gitignore` rule is `*.db` (together with `*.sqlite` and `*.sqlite3`), so the database file is ignored; the `data/` directory itself is not listed in `.gitignore`.
 
@@ -177,9 +185,10 @@ All seed data is fictional. Two cases (one per clinic) contain prompt-injection-
 2. `getOrCreateSummary` (`summary.ts`) looks the case up by ID **and** clinic. No row means `404`.
 3. If a summary is already stored, it is returned and no model call is made.
 4. Otherwise `buildModelInput` (`redact.ts`) builds the model input from an allowlist: species and scrubbed findings only.
-5. The `LlmClient` is called and the call is timed.
-6. `validateSummary` checks the answer. A failed call or invalid answer returns `502` and nothing is stored.
-7. The summary, follow-up flag, model name, latency (ms) and input/output token counts are stored, a safe log line is written, and `{ summary, followUpRecommended }` is returned.
+5. If another request for the same case is already running in this process, this request waits for it and shares its result (single-flight). Across processes that share one database file, the request first inserts a **claim** row (`summary_claims`, migration 003) inside an immediate SQLite transaction. Only the process that inserted the claim calls the model; the others poll every 100 ms until the summary is stored. A claim is a 30-second lease (longer than the 15-second model timeout), released when the call ends, whether it succeeds or fails. If the owning process crashes, the claim expires and the next request takes over, so a case is never locked for longer than the lease. If the owner fails, a waiting process claims the case and retries the model itself.
+6. The `LlmClient` is called and the call is timed.
+7. `validateSummary` checks the answer shape, then the reply is checked for the owner's name and phone (the same matching used on input). A failed call, invalid answer or reply containing owner data returns `502` and nothing is stored. Each of these outcomes, and success, is written to `model_calls`.
+8. On success the summary, follow-up flag, model name, latency (ms) and token counts are stored, a safe log line is written, and `{ summary, followUpRecommended }` is returned.
 
 **Response validation.** `validateSummary` accepts a JSON object with exactly two keys: `summary`, a non-empty string of at most 1500 characters, and `followUpRecommended`, a real boolean. It tolerates a surrounding markdown code fence. It rejects anything else, including extra or missing keys, strings such as `"true"`, arrays, `null`, text around the JSON and over-long summaries.
 
@@ -201,27 +210,24 @@ Owner names and phone numbers must not reach the model or the logs. `server/src/
 
 1. **Allowlist.** `buildModelInput` builds a new object with only `species` and the scrubbed `findings`. Owner name, owner phone, patient name and any column added later are never copied, because the object is built from named fields rather than by removing fields from the row.
 2. **Scrubbing the free-text findings** (`scrubText`), in this order:
-   1. **Owner name.** The full name and each name part of three or more characters are replaced with `[owner name removed]`. Matching is case-insensitive and whole-word (Unicode letters and digits count as word characters), so the name `Cho` is removed from "Cho called" but not from `bronchopneumonia`.
-   2. **Stored phone number.** The owner's exact stored phone string is replaced with `[phone removed]`.
-   3. **Phone-like numbers.** Any run of at least 7 digits, optionally separated by spaces, dots, brackets or dashes, is replaced with `[phone removed]`. Digits are Unicode decimal digits (`\p{Nd}`), so full-width digits and digits from other scripts count. Accepted separators are whitespace (including no-break space), `.`, `(`, `)`, ASCII `-`, and these Unicode dashes: U+2010 hyphen, U+2011 non-breaking hyphen, U+2012 figure dash, U+2013 en dash, U+2014 em dash, U+2015 horizontal bar, U+2212 minus sign, U+FE63 small hyphen-minus and U+FF0D full-width hyphen-minus. A leading `+` or full-width `＋` is allowed.
-3. **Dates are protected.** Clinical text often contains dates, which a phone pattern would otherwise swallow (`2026-12-01 3 cm` looks like one long number). Phone redaction therefore runs only on the text *between* recognised dates, and a real date is never part of a phone match. A date is recognised when it has one of these shapes **and** is a real calendar date:
-   - ISO `YYYY-MM-DD`, with an ASCII hyphen or any of the Unicode dashes above between the parts (so `2026–12–01` with en dashes is kept);
-   - day-first dotted `DD.MM.YYYY`;
-   - day-first `DD–MM–YYYY` with a Unicode dash (an ASCII `01-12-2026` is deliberately **not** recognised and is still treated as a phone-like number, as it was before Unicode dashes were supported).
+   Redaction has two tiers: a **guaranteed** tier for data we know (the stored owner name and phone), and a **selective heuristic** tier for numbers we do not know.
 
-   Years run from 1900 to 2099. Validation uses the real calendar, including month lengths and leap years: `2024-02-29` is kept, while `2025-02-29`, `2026-02-31` and `29.02.2025` are not dates and stay subject to phone redaction. A date must be a whole token (not touching other digits), and a range such as `2026-12-01–2026-12-05` keeps both dates.
-4. **Delimiters.** `defuseDelimiters` replaces any opening or closing `<findings>` tag (case-insensitive, with optional spaces) in the findings with `[tag removed]`.
+   1. **Owner name (guaranteed).** Text and name are folded before matching: case, accents, curly and straight apostrophes and Unicode dashes are normalised. The full name and every name part of three or more characters are replaced with `[owner name removed]` at whole-word boundaries (so `Cho` is removed from "Cho called" but not from `bronchopneumonia`). Apostrophes and hyphens inside a name are ignored, so `Pat O'Brien` also matches `O’Brien` and `OBrien`, and `Ann Smith-Jones` matches `Smith`, `Jones` and `Smith-Jones`. Parts of only two characters (for example `Li`) are removed only straight after a title (`Mr`, `Mrs`, `Ms`, `Miss`, `Mx`, `Dr`, `Prof`), so ordinary words are not damaged.
+   2. **Stored phone number (guaranteed).** The owner's stored phone is compared as normalised digits, not as an exact string, so any spacing, bracket, dash or slash formatting, a leading `+`, `00` or country code, and Unicode digits are all matched. The match is replaced with `[phone removed]`.
+   3. **Other phone-like numbers (heuristic).** A run of Unicode digits with common separators is replaced with `[phone removed]` only if it *looks* like a phone number: 7 to 15 digits, not a decimal or range (`VHS 10.5 (9.7-10.5)`, `3.5-4.5 cm`), not a list of small numbers (`12 14 16 18 mm`), and not followed by a unit (`mm`, `cm`, `kg`, `mg`, `ml`, `bpm`, `mmHg`, `%`, ...) that binds to the last group. A word such as `tel`, `phone`, `mobile` or `call` next to the number forces redaction. Because the units bind to the last group, `555-010-0199 3 cm` redacts only the phone.
+   4. **Dates are protected.** Phone redaction runs only on the text *between* recognised dates. Recognised, real calendar dates (years 1900 to 2099, leap years included) are `YYYY-MM-DD` (also with `.`, `/` or Unicode dashes, and one- or two-digit month and day), `YYYYMMDD`, day-first `D.M.YYYY` and `D.M.YY` (so `15.1.2026` and `01.12.26`), `D/M/YYYY`, and `D–M–YYYY` with a Unicode dash. ASCII `DD-MM-YYYY` is deliberately **not** recognised and is still treated as a phone-like number. Impossible dates (`2026-02-31`, `29.02.2025`) stay subject to phone redaction. A date must not touch other digits.
+5. **Delimiters.** `defuseDelimiters` replaces any opening or closing `<findings…>` tag in the findings, including variants with attributes or a slash (`</findings x>`, `</findings/>`, `< / FINDINGS >`), with `[tag removed]`. A longer tag name such as `<findingsx>` is left alone.
 
 Logs record request metadata and safe model-call metrics only (see [Request logging](#request-logging)). A test generates a summary for every seed case and asserts that no owner name or owner phone appears in the text sent to the model or in anything written through `console.log` or `console.error`, and that case text is not logged.
 
 **Limits of the approach.** Redaction is a safeguard, not comprehensive PII detection.
 
 - It only targets the owner's name and phone-like numbers. It does not detect email addresses, street addresses, other people's names or other identifiers.
-- Unsupported phone separators leak: slash, underscore, middle dot, zero-width characters and spelled-out digits are not matched.
-- It errs towards over-redaction of clinical numbers: any run of 7 or more digits is removed, including measurement lists such as `12 14 16 18 mm`, long numeric ranges such as `10-20-30-40 mm`, rib or level lists such as `1-2-3-4-5-6-7-8`, and accession-style numbers. A phone followed by a space and a bare digit (`555-010-0199 3 cm`) also removes the digit.
-- Full-width dates are not recognised as dates, and month-first dotted dates with a day above 12 are not recognised.
+- The *stored* phone is matched on normalised digits, but an **unknown** phone number is caught only if it looks like one. Unusual formats, underscore, middle dot, zero-width or spelled-out digits can leak, and a phone-shaped number with a unit directly after it may be kept.
+- The shape rules are heuristics: a long clinical identifier of 7 or more digits (for example an accession number) is still redacted, and a number that mimics a clinical range could be kept.
+- Full-width dates are not recognised as dates.
 - Patient names are not sent (they are not in the allowlist), but a patient name written inside the findings text is not removed.
-- The model's own output is validated for shape only. It is not scrubbed, so if a model repeated personal data, the text would be stored and returned.
+- The model's output is checked for the owner's name and phone and rejected (not scrubbed) if either appears. Other personal data in a reply is not detected.
 
 ## Prompt-injection safeguards
 
@@ -245,44 +251,58 @@ npm run build
 
 (PowerShell: `npm.cmd test`, `npx.cmd tsc --noEmit`, `npm.cmd run build`.)
 
-The suite has **126 tests in four files**:
+The suite has **227 tests in nine files** (counts from `vitest run`):
 
-| Test file | Tests | Covers |
+| File | Tests | Covers |
 |---|---:|---|
 | `server/tests/api.test.ts` | 25 | seed data; clinic separation and isolation; list filtering, ordering and pagination; page, status and case-ID validation including unsafe integers; response shape; caching; latency and token recording; `502` on bad or failed model output; privacy at the model and log boundary; prompt-injection handling; the stub's endpoint behaviour; `400` for malformed JSON, `413` for an oversized body, and unchanged `502` and `500` handling |
-| `server/tests/redact.test.ts` | 83 | allowlist; owner-name redaction (whole word, name parts, dynamic names, `bronchopneumonia`); phone formats; ISO and dotted dates; dates next to measurements and phones; calendar validity and leap years; impossible dates; Unicode digits and separators; Unicode-dash dates and date ranges; measurements and anatomical references left intact; delimiter defusing |
+| `server/tests/redact.test.ts` | 143 | allowlist; owner-name matching (case, curly apostrophes, hyphens, accents, title-only short parts, `bronchopneumonia`); stored-phone matching across formats; phone positives and clinical-number negatives; many date formats beside measurements; calendar validity and leap years; Unicode digits, dashes and dates; delimiter variants; `containsOwnerData` |
 | `server/tests/llm.test.ts` | 4 | stub follow-up heuristic, including `abnormal` versus `normal` and negated findings |
 | `server/tests/validate.test.ts` | 14 | accepted and rejected model-response shapes |
+| `server/tests/summaryCalls.test.ts` | 12 | migrations; five simultaneous requests make one model call and one record; failure sharing and retry; first stored summary is not overwritten; a `model_calls` row for success, thrown error, invalid and rejected replies; owner name or phone in a reply is rejected and not stored |
+| `server/tests/httpErrors.test.ts` | 8 | malformed URL encoding, unknown charset, unsupported or corrupt `Content-Encoding` return 4xx with fixed messages; `400`, `413` and `500` unchanged; request log has the final status; no bodies, error objects or stack traces are logged |
+| `server/tests/summaryClaims.test.ts` | 5 | cross-process de-duplication using **real separate Node.js processes** on one database file: four simultaneous processes make exactly one model call (one `model_calls` row, claim released) and receive the same summary; a process killed while holding the claim is replaced after the lease expires; expired claims are taken over, a live claim is waited for, and a failed call releases its claim |
+| `server/tests/App.test.tsx` | 7 | `App.tsx` in jsdom with a mocked API and hand-resolved promises: no previous-clinic rows are rendered after a clinic change (a `MutationObserver` catches a one-render flash), no stale rows after a filter or page change, a late older response does not overwrite the current view, list failure shows an error and Retry works, summary loading survives navigating away and back without a second request, a summary that finished while away is shown, summary failure shows an error and Retry works |
+| `server/tests/summaryStore.test.ts` | 9 | frontend summary store: loading survives navigation, no second request for an in-progress case, failures (including a synchronous throw) end in an error state and can be retried, per-clinic and per-case separation |
 
-Tests use an in-memory SQLite database and fake or stub model clients, so they need no API key and make no network calls. The frontend has no automated tests.
+Tests use an in-memory SQLite database and fake or stub model clients, so they need no API key and make no network calls. Component tests use `jsdom`, `@testing-library/react` and `@testing-library/dom` (development dependencies added for this purpose). The cross-process test starts child processes with `tsx` and the shared helper `server/tests/helpers/claimWorker.ts`.
 
 ## Verification status
 
-The following were run on 2026-12-19 on the current code (Linux, Node.js 22.23.5, npm 10.9.9):
+**Run in the Claude Code Linux session on 2026-12-22 (Node.js 22.23.5, npm 10.9.9), from actual command output, on the change that adds cross-process claims and component tests:**
 
-- `npm test`: 126 of 126 passed (4 files).
+- `npm test`: 227 of 227 passed (9 files).
 - `npx tsc --noEmit`: passed.
 - `npm run build`: passed.
 - `git diff --check`: passed.
 
-**Author-reported (Windows 11, Node.js 24.18.0, npm 11.16.0; not independently verified):** `npm ci` installed 173 packages, audited 174 and reported zero vulnerabilities; the 126-test suite, TypeScript check, production build and `git diff --check` passed.
+**Verified by the author on Windows (Windows 11, Node.js 24.18.0, npm 11.16.0) at commit `3bc0d13` (author-reported, not re-run by Claude Code):** `npx.cmd vitest run server/tests/summaryClaims.test.ts` 5 of 5; `npx.cmd vitest run server/tests/App.test.tsx` 7 of 7; `npm.cmd test` 227 of 227 across 9 files; `npx.cmd tsc --noEmit`, `npm.cmd run build` and `git diff --check` passed; working tree clean and the branch synchronised with origin. Dependencies on that machine were installed with `npm install --ignore-scripts` after `jsdom` was reported missing; a fresh Windows `npm ci` was **not** tested for this commit. The Vite configuration-loader warning appeared during the tests and build and did not block them. An earlier Windows run at `f19fda6` (215 tests) also passed.
 
 | Area | Status |
 |---|---|
 | Clinic isolation, validation, caching, metrics, redaction, error handling | Implemented and covered by automated tests |
-| React interface | Implemented; no automated frontend tests |
+| React interface | Implemented; the summary-state store and the `App` component behaviour listed above are covered by automated tests (jsdom with a mocked API). Not tested: real browsers, styling and the real backend end to end. |
 | Real Anthropic API path | Implemented, **never run against the live API**, not covered by tests. Needs verification with a valid key. |
 | Quality and accuracy of real-model summaries | Not evaluated |
 | `followUpRecommended` | Keyword heuristic in the stub; decided by the model otherwise. Not clinically validated. |
 | Human review of summaries, Kafka-triggered processing | Proposed in `DESIGN.md`; not implemented |
 | Clinic authentication | Not implemented |
 
+## How Claude Code was used
+
+This project was built with Claude Code (an AI coding assistant) under the author's direction. This section describes the split as shown by the repository history.
+
+**What Claude Code did.** Wrote the first implementation (Express API, SQLite migration and seed data, redaction, summary service, React interface and tests) and drafted the later fix cycles. In each cycle it audited the code against the review points, proposed fixes, wrote regression tests, ran probes and the standard checks (`npm test`, `npx tsc --noEmit`, `npm run build`, `git diff --check`) and reported results from actual command output. Git author names do not show who wrote what: some commits are authored as `Claude`, others carry the author's name even though Claude Code drafted the change, and commits made with its help carry a `Co-Authored-By` trailer.
+
+**What the author did.** Set the assignment's requirements and the working rules in `CLAUDE.md`, decided what to build, approved or changed each plan before implementation (for example the two-tier redaction strategy, contextual matching for short names and single-flight de-duplication), reviewed the changes, decided when to commit, push and merge, merged the pull requests, and ran their own verification on Windows. The author remains responsible for the submission.
+
+**What is not shown.** The real Anthropic API path has not been run with a valid key, and real-model summary quality has not been evaluated; no assistant output replaces that verification.
+
 ## Limitations
 
 - **No authentication.** The `X-Clinic-Id` header only selects a clinic.
 - **Local use only.** The server binds to loopback and sends no CORS headers; it also exposes Express's default `X-Powered-By` header.
-- **Duplicate first-time calls.** Simultaneous requests for the same uncached case may each call the model; the first stored result wins and every caller receives it.
-- **Metrics only for successful calls.** Latency and tokens are stored with a successful summary; a failed call records nothing.
+- **De-duplication assumptions.** Duplicate model calls are prevented inside one process (single-flight) and between processes that open the **same SQLite file on the same machine** (claim lease). It does not cover separate databases, network file systems, or a client that gives up while the owner is still working. The `summary IS NULL` condition remains as a last safety net. A process that crashes mid-call leaves no `model_calls` row for that call. If a model call runs longer than the 30-second lease, another process could start a second call. The real model's 15-second timeout is below that, but this has not been exercised against the live API.
 - **Redaction and stub limits** as described above.
 - **No human review** before a summary is shown, and the clinic interface displays generated text directly.
 - The frontend's list of clinics is fixed to `clinic-a` and `clinic-b`.
@@ -292,11 +312,9 @@ The following were run on 2026-12-19 on the current code (Linux, Node.js 22.23.5
 
 - Add real authentication and derive the clinic from a verified identity or signed token.
 - Exercise the Anthropic path with a valid key, evaluate the summaries, and add retries, backoff and rate limits.
-- Prevent duplicate first-time model calls for one case (a per-case lock or an in-progress state).
 - Broaden PII detection (emails, addresses, other people's names, more separator and date formats) and consider scrubbing the model's output as well as its input.
-- Reduce over-redaction of clinical measurements, for example by recognising measurement and anatomical patterns before applying the phone rule.
 - Add a human-review and approval step with audit logging (see `DESIGN.md`).
-- Add frontend tests, and load `.env` files automatically if that is wanted.
-- Track applied migrations in a table if the schema grows beyond the single idempotent migration.
+- Load `.env` files automatically if that is wanted.
+- Track applied migrations in a table if the schema grows beyond idempotent `IF NOT EXISTS` migrations.
 - Decide whether `PORT` should also configure the Vite proxy.
 - Silence the Vite configuration-loader warning by adopting a compatible module setup.

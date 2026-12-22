@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildModelInput, defuseDelimiters, scrubText } from "../src/redact";
+import { buildModelInput, containsOwnerData, defuseDelimiters, scrubText } from "../src/redact";
 import { seedCases } from "../src/seed";
 
 // Converts a seed case into the column names used by the database row.
@@ -358,7 +358,8 @@ describe("redaction", () => {
       });
 
       it("keeps the old behaviour for ASCII day-first dashed numbers (not a recognised date format)", () => {
-        expect(scrub("Seen 01-12-2026 3 cm")).toBe("Seen [phone removed] cm");
+        // The date is still redacted as a phone-like number; the measurement after it is now kept.
+        expect(scrub("Seen 01-12-2026 3 cm")).toBe("Seen [phone removed] 3 cm");
       });
     });
 
@@ -388,5 +389,167 @@ describe("redaction", () => {
     );
 
     expect(result).not.toMatch(/<\/?findings>/i);
+  });
+});
+
+// Fifth cycle: general owner matching and structure-based phone classification.
+describe("owner name matching", () => {
+  const scrub = (text: string, name: string) => scrubText(text, name, "000-0000");
+
+  it("is case-insensitive", () => {
+    expect(scrub("JANE DOE and jane doe and Jane Doe", "Jane Doe"))
+      .toBe("[owner name removed] and [owner name removed] and [owner name removed]");
+  });
+
+  it("matches curly and straight apostrophes in either direction", () => {
+    expect(scrub("Mrs O\u2019Brien called", "Pat O'Brien")).toBe("Mrs [owner name removed] called");
+    expect(scrub("Mrs O'Brien called", "Pat O\u2019Brien")).toBe("Mrs [owner name removed] called");
+    expect(scrub("Mrs OBrien called", "Pat O'Brien")).toBe("Mrs [owner name removed] called");
+  });
+
+  it("removes each part of a hyphenated surname, with any hyphen character", () => {
+    expect(scrub("Ms Jones called", "Ann Smith-Jones")).toBe("Ms [owner name removed] called");
+    expect(scrub("Ms Smith called", "Ann Smith-Jones")).toBe("Ms [owner name removed] called");
+    expect(scrub("Ms Smith\u2011Jones called", "Ann Smith-Jones")).toBe("Ms [owner name removed] called");
+  });
+
+  it("ignores accents", () => {
+    expect(scrub("jose nunez called", "Jos\u00e9 N\u00fa\u00f1ez")).toBe("[owner name removed] called");
+    expect(scrub("Jos\u00e9 called", "Jose Nunez")).toBe("[owner name removed] called");
+  });
+
+  it("removes a two-letter name part only after a title", () => {
+    expect(scrub("Mr Li called", "Wei Li")).toBe("Mr [owner name removed] called");
+    expect(scrub("Dr. Li called", "Wei Li")).toBe("Dr. [owner name removed] called");
+    // Without a title, ordinary words and abbreviations are not damaged.
+    expect(scrub("Li is a common word here, so is Lie", "Wei Li")).toBe("Li is a common word here, so is Lie");
+  });
+
+  it("never damages longer words that contain a name part", () => {
+    expect(scrub("bronchopneumonia and Chong", "Linda Cho")).toBe("bronchopneumonia and Chong");
+  });
+});
+
+describe("stored owner phone matching", () => {
+  const scrub = (text: string, phone: string) => scrubText(text, "Someone Else", phone);
+
+  it("matches the stored digits whatever the separators are", () => {
+    for (const written of ["555/010/0102", "555 010 0102", "5550100102", "(555) 010-0102", "555.010.0102", "555\u2013010\u20130102"]) {
+      expect(scrub(`tel ${written} now`, "(555) 010-0102")).toBe("tel [phone removed] now");
+    }
+  });
+
+  it("matches a stored number that is too short for the generic rules", () => {
+    expect(scrub("ring 555-010 now", "555 010")).toBe("ring [phone removed] now");
+    expect(scrub("ring 55/5010 now", "555010")).toBe("ring [phone removed] now");
+  });
+
+  it("matches with or without the country code", () => {
+    expect(scrub("call (555)010-0102 today", "+1 555 010 0102")).toBe("call [phone removed] today");
+    // Only the stored digits are removed; a bare country-code digit may remain.
+    expect(scrub("call 1 555 010 0102 today", "555-010-0102")).toBe("call 1 [phone removed] today");
+  });
+
+  it("matches Unicode digits", () => {
+    expect(scrub("tel \uFF15\uFF15\uFF15\u2013\uFF10\uFF11\uFF10 now", "555010")).toBe("tel [phone removed] now");
+  });
+
+  it("removes the stored phone even when it sits next to a date or measurement", () => {
+    expect(scrub("Seen 2026-12-01 call 555/0101 3 cm", "555-0101")).toBe("Seen 2026-12-01 call [phone removed] 3 cm");
+  });
+
+  it("does nothing for an empty or very short stored phone", () => {
+    expect(scrub("Weight 10 kg, dose 5", "")).toBe("Weight 10 kg, dose 5");
+    expect(scrub("Weight 10 kg, dose 5", "0")).toBe("Weight 10 kg, dose 5");
+  });
+});
+
+describe("findings delimiter variants", () => {
+  const tags = [
+    "</findings>", "</findings x>", "</findings/>", "<findings x>", "<findings/>", "</findings foo=1>",
+    "</ findings >", "</FINDINGS>", "<findings", "<\tfindings\n>"
+  ];
+  for (const tag of tags) {
+    it(`removes ${JSON.stringify(tag)}`, () => {
+      const result = defuseDelimiters(`before ${tag} after`);
+      expect(result).not.toMatch(/<\s*\/?\s*findings/i);
+      expect(result).toContain("[tag removed]");
+    });
+  }
+
+  it("leaves other words and tags alone", () => {
+    expect(defuseDelimiters("findings are normal <b>bold</b> a < b")).toBe("findings are normal <b>bold</b> a < b");
+  });
+});
+
+describe("clinical numbers are kept (negative cases for phone detection)", () => {
+  const scrub = (text: string) => scrubText(text, "Someone Else", "000-0000");
+  const keep = [
+    "VHS 10.5 (9.7-10.5)",
+    "VHS 10.5 (9.7\u201310.5) RR 24",
+    "Hct 35.2 (37.0-55.0) WBC 12.5 (6.0-17.0)",
+    "12 14 16 18 mm",
+    "Measures 10\u201320\u201330\u201340 mm",
+    "HR 120 130 140 150 bpm",
+    "Ref range 100-200-300-400",
+    "Dose 1234567 mg",
+    "Weight 12.5 kg, 3.2 x 4.1 x 5.0 cm",
+    "Lymph nodes 5-8 mm, 6-9 mm, 7-10 mm",
+    "WBC 12000-17000 /uL",
+    "Ribs 3 4 5 6 and L2-L3, T12-T13"
+  ];
+  for (const text of keep) {
+    it(`keeps ${JSON.stringify(text)}`, () => expect(scrub(text)).toBe(text));
+  }
+});
+
+describe("phone numbers are removed (positive cases for phone detection)", () => {
+  const scrub = (text: string) => scrubText(text, "Someone Else", "000-0000");
+  const phones = [
+    "555-010-0199", "(555) 010-0199", "555.010.0199", "+1 555 010 0199", "+44 20 7946 0958",
+    "020 7946 0958", "01 23 45 67 89", "5550100199", "555 0100", "5 5 5 0 1 0 0 1 9 9",
+    "\uFF15\uFF15\uFF15\uFF10\uFF11\uFF10\uFF10\uFF11\uFF19\uFF19", "555\u2013010\u20130199"
+  ];
+  for (const phone of phones) {
+    it(`removes ${JSON.stringify(phone)}`, () => {
+      expect(scrub(`Contact ${phone}.`)).toBe("Contact [phone removed].");
+    });
+  }
+
+  it("removes a phone directly followed by a measurement without eating the measurement", () => {
+    expect(scrub("555-010-0199 3 cm mass")).toBe("[phone removed] 3 cm mass");
+  });
+
+  it("trusts a 'call' or 'phone' cue even for list-shaped numbers", () => {
+    expect(scrub("phone: 100 200 300 400")).toBe("phone: [phone removed]");
+  });
+
+  it("still removes an impossible date as a phone-like number", () => {
+    expect(scrub("Study 2026-02-31 3 cm")).toBe("Study [phone removed] cm");
+  });
+});
+
+describe("more date formats", () => {
+  const scrub = (text: string) => scrubText(text, "Someone Else", "000-0000");
+  const dates = ["15.1.2026", "01.12.26", "2026.12.01", "2026/12/01", "12/01/2026", "20261201", "2026-1-5", "29.02.24"];
+  for (const date of dates) {
+    it(`keeps ${date} and the measurement after it`, () => {
+      expect(scrub(`Seen ${date} 3 cm mass`)).toBe(`Seen ${date} 3 cm mass`);
+      expect(scrub(`Seen ${date}, 3 cm mass`)).toBe(`Seen ${date}, 3 cm mass`);
+    });
+  }
+
+  it("does not keep impossible dates in the new formats", () => {
+    expect(scrub("Seen 31.2.2026 3 cm")).toBe("Seen [phone removed] cm");
+    expect(scrub("Seen 2026.02.30 3 cm")).toBe("Seen [phone removed] cm");
+  });
+});
+
+describe("containsOwnerData", () => {
+  it("detects the owner's name, phone and other phone numbers, and passes clean text", () => {
+    expect(containsOwnerData("Call Jane at 555", "Jane Doe", "555-010-0199")).toBe(true);
+    expect(containsOwnerData("Reach us on 555/010/0199", "Jane Doe", "555-010-0199")).toBe(true);
+    expect(containsOwnerData("Ring 020 7946 0958", "Jane Doe", "555-010-0199")).toBe(true);
+    expect(containsOwnerData("A small mass was seen; please contact the clinic.", "Jane Doe", "555-010-0199")).toBe(false);
   });
 });

@@ -1,31 +1,30 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { fetchCases, generateSummary } from "./api";
-import type { CaseItem, CaseList, SummaryResult } from "./api";
+import type { CaseItem, CaseList } from "./api";
+import { createSummaryStore } from "./summaryStore";
 
 const CLINICS = ["clinic-a", "clinic-b"];
 
-// One table row. It keeps its own summary state: idle / loading / error / done.
-function CaseRow({ item, clinicId }: { item: CaseItem; clinicId: string }) {
-  // If the server already has a cached summary, start in the "done" state.
-  const [result, setResult] = useState<SummaryResult | null>(
-    item.summary !== null && item.followUpRecommended !== null
-      ? { summary: item.summary, followUpRecommended: item.followUpRecommended }
-      : null
-  );
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+// Summary state (idle / loading / error / done) lives in this store, not inside each row,
+// so it survives changing the clinic, filter or page, and one case never gets two requests.
+const summaryStore = createSummaryStore(generateSummary);
 
-  async function handleGenerate() {
-    setLoading(true);
-    setError(null);
-    try {
-      setResult(await generateSummary(clinicId, item.id));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Something went wrong");
-    } finally {
-      setLoading(false);
-    }
-  }
+// One table row.
+function CaseRow({ item, clinicId }: { item: CaseItem; clinicId: string }) {
+  const state = useSyncExternalStore(
+    summaryStore.subscribe,
+    () => summaryStore.getState(clinicId, item.id)
+  );
+
+  // A summary the server already cached (from the list) counts as done.
+  const result =
+    state.status === "done"
+      ? state.result
+      : item.summary !== null && item.followUpRecommended !== null
+        ? { summary: item.summary, followUpRecommended: item.followUpRecommended }
+        : null;
+  const loading = state.status === "loading";
+  const error = state.status === "error" ? state.message : null;
 
   return (
     <tr>
@@ -35,11 +34,11 @@ function CaseRow({ item, clinicId }: { item: CaseItem; clinicId: string }) {
       <td>{new Date(item.createdAt).toLocaleDateString()}</td>
       <td>
         {result === null && (
-          <button onClick={handleGenerate} disabled={loading}>
+          <button onClick={() => void summaryStore.request(clinicId, item.id)} disabled={loading}>
             {loading ? "Generating…" : error ? "Retry" : "Generate summary"}
           </button>
         )}
-        {error && <p className="error" role="alert">{error}</p>}
+        {error && !loading && <p className="error" role="alert">{error}</p>}
         {result && (
           <div className="summary">
             <p>{result.summary}</p>
@@ -55,22 +54,27 @@ export default function App() {
   const [clinicId, setClinicId] = useState(CLINICS[0]);
   const [status, setStatus] = useState(""); // "" means all statuses
   const [page, setPage] = useState(1);
-  const [data, setData] = useState<CaseList | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  // The loaded list remembers WHICH clinic/status/page it belongs to. Without this, the first
+  // render after a change would still show the previous selection's rows under the new selection.
+  const selection = `${clinicId}|${status}|${page}`;
+  const [loaded, setLoaded] = useState<{ selection: string; list: CaseList | null; error: string | null } | null>(null);
   const [reloadCounter, setReloadCounter] = useState(0); // bump to retry
+
+  // Only data that matches the current selection is ever displayed.
+  const current = loaded !== null && loaded.selection === selection ? loaded : null;
+  const data = current?.list ?? null;
+  const error = current?.error ?? null;
+  const loading = current === null; // nothing for this selection yet (or a retry has cleared it)
 
   // Reload the list whenever the clinic, filter or page changes.
   useEffect(() => {
     let cancelled = false; // ignore answers that arrive after we moved on
-    setLoading(true);
-    setError(null);
+    setLoaded(null); // show "Loading…" and hide the old data/error while retrying
     fetchCases(clinicId, status, page)
-      .then((list) => { if (!cancelled) setData(list); })
-      .catch((err: Error) => { if (!cancelled) { setData(null); setError(err.message); } })
-      .finally(() => { if (!cancelled) setLoading(false); });
+      .then((list) => { if (!cancelled) setLoaded({ selection, list, error: null }); })
+      .catch((err: Error) => { if (!cancelled) setLoaded({ selection, list: null, error: err.message }); });
     return () => { cancelled = true; };
-  }, [clinicId, status, page, reloadCounter]);
+  }, [clinicId, status, page, reloadCounter, selection]);
 
   return (
     <main>

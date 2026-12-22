@@ -90,9 +90,27 @@ At `0983d89` the suite had **126 tests** (API 25, redaction 83, LLM 4, validatio
 
 Observed and deliberately left unchanged: chained numeric ranges of seven or more digits (for example `10–20–30–40 mm`) are redacted as phone numbers; full-width dates are not recognised; slash, underscore, middle-dot and zero-width separators are not matched, because supporting them risks false positives and needs its own design decision.
 
-## 9. Verified test milestones
+## 9. Fifth review cycle: redaction strategy, call records, error handling and frontend state
 
-Test counts were obtained by running `vitest run` against each commit on 2026-12-19, using the current dependency installation. They were not copied from earlier documentation.
+Twelve observations were checked first against the baseline code (`6d1b589`); the defects were reproduced with probes, and mutation tests showed the old suite still passed 126 of 126 when the case-insensitive name flag, stored-phone matching, the first-writer guard or the log-safety rules were removed. Work was done in four pushed checkpoints on `fix/fifth-feedback-remediation`:
+
+1. **Redaction (`dcea0dd`).** Replaced the single broad phone pattern with two tiers: guaranteed matching of the stored owner name and normalised-digit phone, and a selective heuristic for unknown numbers that keeps decimals, ranges, small-number lists and unit-bound numbers. Added curly-apostrophe, hyphenated and title-only short-name handling, more date formats (`15.1.2026`, `01.12.26`, `2026.12.01`, `YYYYMMDD`) and `<findings …>` / `</findings/>` delimiter variants. One existing assertion changed: `Seen 01-12-2026 3 cm` now gives `Seen [phone removed] 3 cm` because a trailing measurement digit is kept; the date-like number is still redacted.
+2. **Model calls (`d933a63`).** Migration `002_create_model_calls.sql` and ordered migration execution; a `model_calls` row for every invocation (ok, error, invalid, rejected); replies containing the owner's name or phone are rejected before storage; in-process single-flight. Regression tests fail when single-flight, the `summary IS NULL` guard or the reply check is removed (checked by mutation).
+3. **HTTP errors and logging (`e0d3933`).** Logger moved before the body parser; malformed URL encoding, unknown charset and unsupported encoding return 4xx with fixed messages; tests fail if error objects, stacks or bodies are logged.
+4. **Frontend (`19f69fb`).** Summary state moved into `summaryStore.ts`, so loading and error states survive changing clinic, filter or page and a running case is never requested twice.
+
+A live check with the real server on loopback (stub model) confirmed identical responses for five simultaneous requests, `404` for another clinic's case, and the fixed 4xx responses and log lines above. The stub answers too quickly for that check to prove overlap; the overlap is proven by the automated test with a delayed model. The Anthropic path was not exercised.
+
+5. **Follow-up fixes (`f19fda6`).** If `generate()` threw synchronously, the wrapper settled before `request()` registered its promise, leaving a finished promise in the `running` map that blocked every retry; a `finished` flag now prevents that, and a regression test (synchronous throw on the first call, success on the second) checks that the retry calls `generate()` again and reaches `done`. In `App.tsx` the first render after a clinic, filter or page change showed the previous list under the new selection; the loaded list and error are now stored with their selection and only matching data is shown. The unknown-charset test was tightened to assert exactly `415` and the fixed message (implementation unchanged). The suite is then 215 tests in 7 files.
+
+6. **Cross-process de-duplication.** Migration `003_create_summary_claims.sql` adds a claim table; `getOrCreateSummary` inserts a claim inside an immediate transaction (30-second lease, token-checked release in `finally`, expired claims taken over, waiters poll), and `openDatabase` sets a 5-second `busy_timeout`. `summaryClaims.test.ts` starts real separate Node.js processes: four simultaneous processes made exactly one model call, and a process killed while holding the claim was replaced after the lease expired. Removing the claim made the multi-process test fail (checked by mutation in a scratch copy). An earlier note that this gap was a limitation is superseded for processes sharing one SQLite file.
+7. **Component tests.** `jsdom`, `@testing-library/react` and `@testing-library/dom` were added as development dependencies, and `vitest.config.ts` now includes `*.test.tsx`. `App.test.tsx` has 7 tests with a mocked API and hand-resolved promises. The previous-clinic test uses a `MutationObserver`, because React Testing Library flushes every render before returning and the end state alone cannot show a one-render flash; against the `App.tsx` of `19f69fb` that test fails. Removing the stale-response guard or the disabled summary button also makes tests fail. The suite is then 227 tests in 9 files.
+
+Observed and left unchanged: duplicate-call protection covers one SQLite file on one machine only; a model call longer than the lease could be duplicated; component tests run in jsdom, not a real browser.
+
+## 10. Verified test milestones
+
+Test counts up to `0983d89` were obtained by running `vitest run` against each commit on 2026-12-19; the later rows are the counts observed at each pushed checkpoint of the fifth review cycle, using the current dependency installation. They were not copied from earlier documentation.
 
 | Commit | Milestone | Test files | Tests |
 |---|---|---:|---:|
@@ -102,18 +120,26 @@ Test counts were obtained by running `vitest run` against each commit on 2026-12
 | `b0189b6` | Redaction and validation hardening (PR #4) | 4 | 50 |
 | `17575a2` | Date-aware phone redaction (PR #5) | 4 | 92 |
 | `0983d89` | JSON errors and Unicode hardening (PR #6) | 4 | 126 |
+| `dcea0dd` | Redaction strategy rewrite | 4 | 186 |
+| `d933a63` | Model-call records, reply rejection, single-flight | 5 | 198 |
+| `e0d3933` | Request logging and 4xx handling | 6 | 206 |
+| `19f69fb` | Frontend summary store | 7 | 214 |
+| `f19fda6` | Synchronous-failure retry fix and regression test | 7 | 215 |
+| `3bc0d13` | Cross-process summary claims and React component tests | 9 | 227 |
 
-## 10. Current status
+## 11. Current status
 
-State of `main` at `0983d89` (documentation updates after that commit are not part of this table):
+State of branch `fix/fifth-feedback-remediation` (not yet merged) at the time of the documentation update:
 
-- **Verified on 2026-12-19 (Linux, Node.js 22.23.5, npm 10.9.9):** `npm test` passed 126 of 126 tests; `npx tsc --noEmit`, `npm run build` and `git diff --check` passed.
-- **Author-reported, not independently verified (Windows 11, Node.js 24.18.0, npm 11.16.0):** `npm ci` installed 173 packages, audited 174 and reported zero vulnerabilities; the test suite, TypeScript check, build and `git diff --check` passed.
+- **Run in the Claude Code Linux session on 2026-12-22 (from command output):** `npm test` passed 227 of 227 tests in nine files; `npx tsc --noEmit`, `npm run build` and `git diff --check` passed.
+- **Verified by the author on Windows (Windows 11, Node.js 24.18.0, npm 11.16.0) at `3bc0d13` (author-reported, not re-run by Claude Code):** `npx.cmd vitest run server/tests/summaryClaims.test.ts` 5 of 5; `npx.cmd vitest run server/tests/App.test.tsx` 7 of 7; `npm.cmd test` 227 of 227 across 9 files; `npx.cmd tsc --noEmit`, `npm.cmd run build` and `git diff --check` passed; working tree clean and the branch synchronised with origin. Dependencies on that machine were installed with `npm install --ignore-scripts` after `jsdom` was reported missing; a fresh Windows `npm ci` was **not** tested for this commit. The Vite configuration-loader warning appeared during the tests and build and did not block them.
+- Earlier author-verified Windows run at `f19fda6` (215 tests in 7 files): summary-store tests 9 of 9, `npm.cmd test`, `npx.cmd tsc --noEmit`, `npm.cmd run build` and `git diff --check` passed.
+- Not validated: the real Anthropic API, real-model summary quality, a real browser, and behaviour across separate databases or network file systems.
 - The real Anthropic API path has never been run against the live service; automated tests use the stub and fake model clients.
 - The quality and clinical accuracy of real-model summaries have not been evaluated, and the stub's follow-up heuristic is not clinically validated.
 - `X-Clinic-Id` selects a clinic and is not authentication.
 - Redaction targets the owner's name and phone-like numbers only; it is not comprehensive PII detection.
-- Simultaneous first-time requests for the same case may each call the model; the first stored result wins.
+- Simultaneous first-time requests for the same case share one model call within a process and, via the claim lease, across processes using the same SQLite file; a call longer than the lease could be duplicated and the first stored result wins.
 - Kafka-triggered processing and human review are proposals in `DESIGN.md`, not implemented features.
 
 The full list of limitations and next steps is in `README.md`.

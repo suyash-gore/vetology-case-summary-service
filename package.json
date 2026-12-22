@@ -3,7 +3,6 @@
   "version": "1.0.0",
   "description": "A multi-clinic veterinary case summary service built with TypeScript, Node.js, Express, React, and SQLite.",
   "main": "index.js",
-  
   "scripts": {
     "dev": "concurrently -k \"npm:dev:server\" \"npm:dev:client\"",
     "dev:server": "tsx watch server/src/index.ts",
@@ -11,7 +10,6 @@
     "build": "tsc --noEmit && vite build",
     "test": "vitest run"
   },
-  
   "keywords": [
     "vetology",
     "veterinary",
@@ -27,6 +25,8 @@
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
     "@types/better-sqlite3": "^9.6.0",
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.12",
@@ -35,6 +35,7 @@
     "@types/supertest": "^7.2.1",
     "@vitejs/plugin-react": "^6.3.1",
     "concurrently": "^10.1.0",
+    "jsdom": "^31.3.0",
     "supertest": "^7.3.2",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",

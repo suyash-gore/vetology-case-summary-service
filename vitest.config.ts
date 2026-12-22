@@ -5,7 +5,7 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     root: ".",
-    include: ["server/tests/**/*.test.ts"],
+    include: ["server/tests/**/*.test.{ts,tsx}"],
     environment: "node"
   }
 });
