@@ -96,7 +96,7 @@ Never commit API keys or other secrets. `.env` and `.env.*` (except `.env.exampl
 | `server/src/llm.ts` | `LlmClient` interface, the offline stub and the Anthropic client (plain `fetch`, no SDK). |
 | `server/src/index.ts` | Starts the server on `127.0.0.1`. |
 | `client/src/` | React app: `api.ts` (requests and the clinic header), `App.tsx` (list, filters, pagination, per-row summary states). |
-| `server/migrations/` | `001_create_cases.sql` and `002_create_model_calls.sql`; every `.sql` file runs in name order at start-up. |
+| `server/migrations/` | `001_create_cases.sql`, `002_create_model_calls.sql` and `003_create_summary_claims.sql`; every `.sql` file runs in name order at start-up. |
 | `client/src/summaryStore.ts` | Pure store holding each case's summary state (idle / loading / error / done) outside the table rows. |
 | `server/tests/` | Vitest tests (`api`, `redact`, `llm`, `validate`, `summaryCalls`, `httpErrors`, `summaryStore`). |
 | `vitest.config.ts` | Backend test configuration. `vite.config.ts` is only for the frontend (its root is `client`). |
@@ -162,7 +162,7 @@ Each request logs its method, path (without the query string), final status and 
 SQLite through `better-sqlite3`. `openDatabase` in `server/src/db.ts`:
 
 1. Creates the `data/` directory if needed and opens `data/cases.db` (tests use `:memory:`).
-2. Runs every `.sql` file in `server/migrations/` in file-name order (`001_create_cases.sql`, then `002_create_model_calls.sql`), as `runMigration()` does. Each file uses `CREATE TABLE IF NOT EXISTS` and `CREATE INDEX IF NOT EXISTS`, so running them all on every start is safe; there is no applied-migrations table. The migrations directory is resolved relative to the current working directory, so start the server from the project root (the npm scripts do).
+2. Runs every `.sql` file in `server/migrations/` in file-name order (`001_create_cases.sql`, `002_create_model_calls.sql`, then `003_create_summary_claims.sql`), as `runMigration()` does. Each file uses `CREATE TABLE IF NOT EXISTS` and `CREATE INDEX IF NOT EXISTS`, so running them all on every start is safe; there is no applied-migrations table. The migrations directory is resolved relative to the current working directory, so start the server from the project root (the npm scripts do).
 3. Inserts the 20 seed cases in one transaction, but only if the `cases` table is empty, so restarting never duplicates data.
 
 The `cases` table holds `id`, `clinic_id`, `species`, `patient_name`, `owner_name`, `owner_phone`, `radiology_findings`, `status` (constrained to `draft` or `final`) and `created_at`, plus nullable cache columns: `summary`, `follow_up_recommended`, `summary_model`, `summary_latency_ms`, `summary_input_tokens`, `summary_output_tokens` and `summary_created_at`. An index on `(clinic_id, created_at DESC)` supports the list query. Every query that reads or changes a case includes `clinic_id`.
@@ -185,7 +185,7 @@ All seed data is fictional. Two cases (one per clinic) contain prompt-injection-
 2. `getOrCreateSummary` (`summary.ts`) looks the case up by ID **and** clinic. No row means `404`.
 3. If a summary is already stored, it is returned and no model call is made.
 4. Otherwise `buildModelInput` (`redact.ts`) builds the model input from an allowlist: species and scrubbed findings only.
-5. If another request for the same case is already running in this process, this request waits for it and shares its result (single-flight), so only one model call is made.
+5. If another request for the same case is already running in this process, this request waits for it and shares its result (single-flight). Across processes that share one database file, the request first inserts a **claim** row (`summary_claims`, migration 003) inside an immediate SQLite transaction. Only the process that inserted the claim calls the model; the others poll every 100 ms until the summary is stored. A claim is a 30-second lease (longer than the 15-second model timeout), released when the call ends, whether it succeeds or fails. If the owning process crashes, the claim expires and the next request takes over, so a case is never locked for longer than the lease. If the owner fails, a waiting process claims the case and retries the model itself.
 6. The `LlmClient` is called and the call is timed.
 7. `validateSummary` checks the answer shape, then the reply is checked for the owner's name and phone (the same matching used on input). A failed call, invalid answer or reply containing owner data returns `502` and nothing is stored. Each of these outcomes, and success, is written to `model_calls`.
 8. On success the summary, follow-up flag, model name, latency (ms) and token counts are stored, a safe log line is written, and `{ summary, followUpRecommended }` is returned.
@@ -251,7 +251,7 @@ npm run build
 
 (PowerShell: `npm.cmd test`, `npx.cmd tsc --noEmit`, `npm.cmd run build`.)
 
-The suite has **215 tests in seven files** (counts from `vitest run`):
+The suite has **227 tests in nine files** (counts from `vitest run`):
 
 | File | Tests | Covers |
 |---|---:|---|
@@ -261,25 +261,27 @@ The suite has **215 tests in seven files** (counts from `vitest run`):
 | `server/tests/validate.test.ts` | 14 | accepted and rejected model-response shapes |
 | `server/tests/summaryCalls.test.ts` | 12 | migrations; five simultaneous requests make one model call and one record; failure sharing and retry; first stored summary is not overwritten; a `model_calls` row for success, thrown error, invalid and rejected replies; owner name or phone in a reply is rejected and not stored |
 | `server/tests/httpErrors.test.ts` | 8 | malformed URL encoding, unknown charset, unsupported or corrupt `Content-Encoding` return 4xx with fixed messages; `400`, `413` and `500` unchanged; request log has the final status; no bodies, error objects or stack traces are logged |
+| `server/tests/summaryClaims.test.ts` | 5 | cross-process de-duplication using **real separate Node.js processes** on one database file: four simultaneous processes make exactly one model call (one `model_calls` row, claim released) and receive the same summary; a process killed while holding the claim is replaced after the lease expires; expired claims are taken over, a live claim is waited for, and a failed call releases its claim |
+| `server/tests/App.test.tsx` | 7 | `App.tsx` in jsdom with a mocked API and hand-resolved promises: no previous-clinic rows are rendered after a clinic change (a `MutationObserver` catches a one-render flash), no stale rows after a filter or page change, a late older response does not overwrite the current view, list failure shows an error and Retry works, summary loading survives navigating away and back without a second request, a summary that finished while away is shown, summary failure shows an error and Retry works |
 | `server/tests/summaryStore.test.ts` | 9 | frontend summary store: loading survives navigation, no second request for an in-progress case, failures (including a synchronous throw) end in an error state and can be retried, per-clinic and per-case separation |
 
-Tests use an in-memory SQLite database and fake or stub model clients, so they need no API key and make no network calls. Only the frontend summary store (a plain TypeScript module) has automated tests; the React components do not, because no DOM test environment is installed (see Verification status).
+Tests use an in-memory SQLite database and fake or stub model clients, so they need no API key and make no network calls. Component tests use `jsdom`, `@testing-library/react` and `@testing-library/dom` (development dependencies added for this purpose). The cross-process test starts child processes with `tsx` and the shared helper `server/tests/helpers/claimWorker.ts`.
 
 ## Verification status
 
-**Run in the Claude Code Linux session on 2026-12-21 (Node.js 22.23.5, npm 10.9.9), from actual command output at commit `f19fda6`:**
+**Run in the Claude Code Linux session on 2026-12-22 (Node.js 22.23.5, npm 10.9.9), from actual command output, on the change that adds cross-process claims and component tests:**
 
-- `npm test`: 215 of 215 passed (7 files).
+- `npm test`: 227 of 227 passed (9 files).
 - `npx tsc --noEmit`: passed.
 - `npm run build`: passed.
 - `git diff --check`: passed.
 
-**Verified by the author on Windows (Windows 11, Node.js 24.18.0, npm 11.16.0) at commit `f19fda6`:** `npx.cmd vitest run server/tests/summaryStore.test.ts` 9 of 9 passed; `npm.cmd test` 215 of 215 passed across 7 files; `npx.cmd tsc --noEmit`, `npm.cmd run build` and `git diff --check` passed; `git status --short --branch` was clean and in sync with the remote branch. An earlier Windows run (before this cycle) reported `npm ci` with zero vulnerabilities; it was not repeated here. These are the author's reported results, not re-run by Claude Code.
+**Verified by the author on Windows (Windows 11, Node.js 24.18.0, npm 11.16.0) at the earlier commit `f19fda6` (215 tests; not repeated for the 227-test state):** `npx.cmd vitest run server/tests/summaryStore.test.ts` 9 of 9 passed; `npm.cmd test` 215 of 215 passed across 7 files; `npx.cmd tsc --noEmit`, `npm.cmd run build` and `git diff --check` passed; `git status --short --branch` was clean and in sync with the remote branch. An earlier Windows run (before this cycle) reported `npm ci` with zero vulnerabilities; it was not repeated here. These are the author's reported results, not re-run by Claude Code.
 
 | Area | Status |
 |---|---|
 | Clinic isolation, validation, caching, metrics, redaction, error handling | Implemented and covered by automated tests |
-| React interface | Implemented; the summary-state store is tested. The components, including that navigation shows no stale list data and keeps summary state, are **not** covered by automated tests; the evidence is the store tests plus type-check and build. No component-level test environment (`jsdom`, `happy-dom` or Testing Library) is installed, and adding one is a new dependency and a vitest configuration change. |
+| React interface | Implemented; the summary-state store and the `App` component behaviour listed above are covered by automated tests (jsdom with a mocked API). Not tested: real browsers, styling and the real backend end to end. |
 | Real Anthropic API path | Implemented, **never run against the live API**, not covered by tests. Needs verification with a valid key. |
 | Quality and accuracy of real-model summaries | Not evaluated |
 | `followUpRecommended` | Keyword heuristic in the stub; decided by the model otherwise. Not clinically validated. |
@@ -300,7 +302,7 @@ This project was built with Claude Code (an AI coding assistant) under the autho
 
 - **No authentication.** The `X-Clinic-Id` header only selects a clinic.
 - **Local use only.** The server binds to loopback and sends no CORS headers; it also exposes Express's default `X-Powered-By` header.
-- **Single-process de-duplication.** Simultaneous requests for one uncached case share one model call only inside one server process. Several processes on one database file could each call the model; the `summary IS NULL` condition keeps the first stored result.
+- **De-duplication assumptions.** Duplicate model calls are prevented inside one process (single-flight) and between processes that open the **same SQLite file on the same machine** (claim lease). It does not cover separate databases, network file systems, or a client that gives up while the owner is still working. The `summary IS NULL` condition remains as a last safety net. A process that crashes mid-call leaves no `model_calls` row for that call. If a model call runs longer than the 30-second lease, another process could start a second call. The real model's 15-second timeout is below that, but this has not been exercised against the live API.
 - **Redaction and stub limits** as described above.
 - **No human review** before a summary is shown, and the clinic interface displays generated text directly.
 - The frontend's list of clinics is fixed to `clinic-a` and `clinic-b`.
@@ -310,10 +312,9 @@ This project was built with Claude Code (an AI coding assistant) under the autho
 
 - Add real authentication and derive the clinic from a verified identity or signed token.
 - Exercise the Anthropic path with a valid key, evaluate the summaries, and add retries, backoff and rate limits.
-- Prevent duplicate model calls across several processes (a shared lock or an in-progress state in the database).
 - Broaden PII detection (emails, addresses, other people's names, more separator and date formats) and consider scrubbing the model's output as well as its input.
 - Add a human-review and approval step with audit logging (see `DESIGN.md`).
-- Add component-level frontend tests, and load `.env` files automatically if that is wanted.
+- Load `.env` files automatically if that is wanted.
 - Track applied migrations in a table if the schema grows beyond idempotent `IF NOT EXISTS` migrations.
 - Decide whether `PORT` should also configure the Vite proxy.
 - Silence the Vite configuration-loader warning by adopting a compatible module setup.

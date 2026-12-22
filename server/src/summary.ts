@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Db } from "./db";
 import type { LlmClient } from "./llm";
 import { buildModelInput, containsOwnerData, type ModelInput } from "./redact";
@@ -113,21 +114,56 @@ function recordModelCall(
   );
 }
 
-// Single-flight: while one request is generating a summary for a case, other requests for the
-// same case wait for that same promise instead of calling the model again.
-// This only works inside ONE server process. Several processes sharing one database file could
-// still both call the model; the "AND summary IS NULL" update below means the first stored result wins.
+// Two layers stop duplicate model calls for one uncached case:
+//   1. Single-flight (this process): requests for the same case share one promise.
+//   2. A claim row in the database (all processes sharing the database file): only the process
+//      that inserted the claim calls the model; the others poll until the summary is stored.
+// The "AND summary IS NULL" update below stays as a last safety net: the first stored result wins.
 const inFlight = new WeakMap<Db, Map<string, Promise<SummaryResult | null>>>();
+
+// A claim lasts this long unless released. It must be longer than the model timeout (15 s in
+// llm.ts), so a slow but live call keeps its claim, while a crashed process is recovered after it.
+const DEFAULT_CLAIM_LEASE_MS = 30_000;
+const DEFAULT_POLL_MS = 100;
+
+export type SummaryOptions = { claimLeaseMs?: number; pollMs?: number };
+
+function readStored(db: Db, clinicId: string, caseId: number): SummaryResult | null {
+  const r = db
+    .prepare("SELECT summary, follow_up_recommended FROM cases WHERE id = ? AND clinic_id = ?")
+    .get(caseId, clinicId) as { summary: string | null; follow_up_recommended: number | null } | undefined;
+  if (!r || r.summary === null || r.follow_up_recommended === null) return null;
+  return { summary: r.summary, followUpRecommended: r.follow_up_recommended === 1 };
+}
+
+// Tries to become the one process generating this case's summary. Returns the claim token, or null.
+// BEGIN IMMEDIATE (.immediate) takes SQLite's write lock first, so two processes cannot both win.
+function tryClaim(db: Db, caseId: number, leaseMs: number): string | null {
+  const token = randomUUID();
+  const claim = db.transaction(() => {
+    db.prepare("DELETE FROM summary_claims WHERE case_id = ? AND expires_at <= ?").run(caseId, Date.now());
+    const r = db
+      .prepare("INSERT OR IGNORE INTO summary_claims (case_id, token, expires_at) VALUES (?, ?, ?)")
+      .run(caseId, token, Date.now() + leaseMs);
+    return r.changes === 1;
+  });
+  return claim.immediate() ? token : null;
+}
+
+function releaseClaim(db: Db, caseId: number, token: string): void {
+  db.prepare("DELETE FROM summary_claims WHERE case_id = ? AND token = ?").run(caseId, token);
+}
 
 // Returns the summary for one case of one clinic.
 //   - null            -> case not found for THIS clinic (route answers 404)
 //   - cached summary  -> returned straight from the database, no model call
-//   - otherwise       -> redact, call model, validate, store, return
+//   - otherwise       -> claim, redact, call model, validate, store, return
 export async function getOrCreateSummary(
   db: Db,
   llm: LlmClient,
   clinicId: string,
-  caseId: number
+  caseId: number,
+  options: SummaryOptions = {}
 ): Promise<SummaryResult | null> {
   // The clinic_id condition is what makes other clinics' cases invisible.
   const row = db
@@ -140,7 +176,7 @@ export async function getOrCreateSummary(
     return { summary: row.summary, followUpRecommended: row.follow_up_recommended === 1 };
   }
 
-  // Cache miss: join a generation already running for this case, or start one.
+  // Cache miss: join a generation already running for this case in this process, or start one.
   let running = inFlight.get(db);
   if (!running) {
     running = new Map();
@@ -150,13 +186,45 @@ export async function getOrCreateSummary(
   const existing = running.get(key);
   if (existing) return existing;
 
-  const promise = generateSummary(db, llm, clinicId, caseId, row);
+  const promise = generateWithClaim(db, llm, clinicId, caseId, row, options);
   running.set(key, promise);
   try {
     return await promise;
   } finally {
     // Always cleared (success or failure), so a failed call can be retried later.
     running.delete(key);
+  }
+}
+
+// Waits for the claim, then generates. If another process owns the claim, poll until its summary
+// appears. If that process fails or crashes, its claim is released or expires and we take over,
+// so a case is never locked for longer than the lease.
+async function generateWithClaim(
+  db: Db,
+  llm: LlmClient,
+  clinicId: string,
+  caseId: number,
+  row: StoredCase,
+  options: SummaryOptions
+): Promise<SummaryResult | null> {
+  const leaseMs = options.claimLeaseMs ?? DEFAULT_CLAIM_LEASE_MS;
+  const pollMs = options.pollMs ?? DEFAULT_POLL_MS;
+  for (;;) {
+    const stored = readStored(db, clinicId, caseId);
+    if (stored) return stored;
+
+    const token = tryClaim(db, caseId, leaseMs);
+    if (token) {
+      try {
+        // Another process may have finished between our check and our claim.
+        const again = readStored(db, clinicId, caseId);
+        if (again) return again;
+        return await generateSummary(db, llm, clinicId, caseId, row);
+      } finally {
+        releaseClaim(db, caseId, token);
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, pollMs));
   }
 }
 

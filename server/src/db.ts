@@ -12,6 +12,8 @@ export function openDatabase(file: string): Db {
     fs.mkdirSync(path.dirname(file), { recursive: true });
   }
   const db = new Database(file);
+  // If another process holds the database file for a moment, wait up to 5 s instead of failing at once.
+  db.pragma("busy_timeout = 5000");
   runMigration(db);
   seedIfEmpty(db);
   return db;

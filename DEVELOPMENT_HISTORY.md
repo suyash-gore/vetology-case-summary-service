@@ -103,7 +103,10 @@ A live check with the real server on loopback (stub model) confirmed identical r
 
 5. **Follow-up fixes (`f19fda6`).** If `generate()` threw synchronously, the wrapper settled before `request()` registered its promise, leaving a finished promise in the `running` map that blocked every retry; a `finished` flag now prevents that, and a regression test (synchronous throw on the first call, success on the second) checks that the retry calls `generate()` again and reaches `done`. In `App.tsx` the first render after a clinic, filter or page change showed the previous list under the new selection; the loaded list and error are now stored with their selection and only matching data is shown. The unknown-charset test was tightened to assert exactly `415` and the fixed message (implementation unchanged). The suite is then 215 tests in 7 files.
 
-Observed and left unchanged: single-flight works inside one process only. The stale-list fix and summary state across navigation have no component-level test: no `jsdom`, `happy-dom` or Testing Library is installed, so one would need a new dependency and configuration change. The evidence is the store tests, the type-check and the production build.
+6. **Cross-process de-duplication.** Migration `003_create_summary_claims.sql` adds a claim table; `getOrCreateSummary` inserts a claim inside an immediate transaction (30-second lease, token-checked release in `finally`, expired claims taken over, waiters poll), and `openDatabase` sets a 5-second `busy_timeout`. `summaryClaims.test.ts` starts real separate Node.js processes: four simultaneous processes made exactly one model call, and a process killed while holding the claim was replaced after the lease expired. Removing the claim made the multi-process test fail (checked by mutation in a scratch copy). An earlier note that this gap was a limitation is superseded for processes sharing one SQLite file.
+7. **Component tests.** `jsdom`, `@testing-library/react` and `@testing-library/dom` were added as development dependencies, and `vitest.config.ts` now includes `*.test.tsx`. `App.test.tsx` has 7 tests with a mocked API and hand-resolved promises. The previous-clinic test uses a `MutationObserver`, because React Testing Library flushes every render before returning and the end state alone cannot show a one-render flash; against the `App.tsx` of `19f69fb` that test fails. Removing the stale-response guard or the disabled summary button also makes tests fail. The suite is then 227 tests in 9 files.
+
+Observed and left unchanged: duplicate-call protection covers one SQLite file on one machine only; a model call longer than the lease could be duplicated; component tests run in jsdom, not a real browser.
 
 ## 10. Verified test milestones
 
@@ -122,19 +125,20 @@ Test counts up to `0983d89` were obtained by running `vitest run` against each c
 | `e0d3933` | Request logging and 4xx handling | 6 | 206 |
 | `19f69fb` | Frontend summary store | 7 | 214 |
 | `f19fda6` | Synchronous-failure retry fix and regression test | 7 | 215 |
+| (this change) | Cross-process claims and `App` component tests | 9 | 227 |
 
 ## 11. Current status
 
 State of branch `fix/fifth-feedback-remediation` (not yet merged) at the time of the documentation update:
 
-- **Run in the Claude Code Linux session on 2026-12-21 (from command output):** `npm test` passed 215 of 215 tests in seven files; `npx tsc --noEmit`, `npm run build` and `git diff --check` passed.
+- **Run in the Claude Code Linux session on 2026-12-22 (from command output):** `npm test` passed 227 of 227 tests in nine files; `npx tsc --noEmit`, `npm run build` and `git diff --check` passed.
 - **Verified by the author on Windows at `f19fda6` (Node.js 24.18.0, npm 11.16.0; author-reported):** summary-store tests 9 of 9; `npm.cmd test` 215 of 215 across 7 files; `npx.cmd tsc --noEmit`, `npm.cmd run build` and `git diff --check` passed; working tree clean and in sync with the remote branch.
-- Not validated: the real Anthropic API, real-model summary quality, and React component-level navigation behaviour (no component tests).
+- Not validated: the real Anthropic API, real-model summary quality, a real browser, and behaviour across separate databases or network file systems.
 - The real Anthropic API path has never been run against the live service; automated tests use the stub and fake model clients.
 - The quality and clinical accuracy of real-model summaries have not been evaluated, and the stub's follow-up heuristic is not clinically validated.
 - `X-Clinic-Id` selects a clinic and is not authentication.
 - Redaction targets the owner's name and phone-like numbers only; it is not comprehensive PII detection.
-- Simultaneous first-time requests for the same case share one model call within a single process; several processes could still each call the model and the first stored result wins.
+- Simultaneous first-time requests for the same case share one model call within a process and, via the claim lease, across processes using the same SQLite file; a call longer than the lease could be duplicated and the first stored result wins.
 - Kafka-triggered processing and human review are proposals in `DESIGN.md`, not implemented features.
 
 The full list of limitations and next steps is in `README.md`.
