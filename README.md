@@ -89,7 +89,7 @@ Never commit API keys or other secrets. `.env` and `.env.*` (except `.env.exampl
 | Path | Purpose |
 |---|---|
 | `server/migrations/001_create_cases.sql` | Creates the `cases` table and index. |
-| `server/src/db.ts`, `server/src/seed.ts` | Open SQLite, run the migration, insert 20 fictional cases (12 for `clinic-a`, 8 for `clinic-b`) when the table is empty. |
+| `server/src/db.ts`, `server/src/seed.ts` | Open SQLite, run the migrations, insert 20 fictional cases (12 for `clinic-a`, 8 for `clinic-b`) when the table is empty. |
 | `server/src/app.ts` | Express app: request logging, `X-Clinic-Id` validation, routes, input validation and the central error handler. The database and LLM client are arguments to `createApp`, so tests inject an in-memory database and fake models. |
 | `server/src/summary.ts` | System prompt, model-response validation, caching and metrics (`getOrCreateSummary`). |
 | `server/src/redact.ts` | Builds the allowlisted model input and scrubs owner details from the findings. |
@@ -140,8 +140,9 @@ Every error produced by the application is JSON of the form `{ "error": "<fixed 
 | `400` | Request body is not valid JSON | `Request body is not valid JSON` |
 | `413` | Request body is larger than the JSON body limit | `Request body is too large` |
 | `404` | Case does not exist **or belongs to another clinic** | `Case not found` |
-| `400` | Other client mistakes that Express reports as 4xx, such as malformed URL encoding (`/cases/%E0%A4%A/summary`) or an unknown charset | `Bad request` |
-| `415` | Unsupported request `Content-Encoding` or charset reported with status 415 | `Unsupported request encoding` |
+| `400` | Malformed URL encoding (`/cases/%E0%A4%A/summary`), an unsupported or corrupt request `Content-Encoding` (for example `br`, or garbled `gzip`), and any other client error Express reports as 400 | `Bad request` |
+| `415` | Unsupported charset in `Content-Type` (for example `charset=foo`) | `Unsupported request encoding` |
+| other `4xx` | Any other client error that carries its own 4xx status keeps that status | `Bad request` (`Unsupported request encoding` for 415) |
 | `502` | The model call failed, returned an unusable answer, or returned owner data | for example `The summary service is unavailable`, `Model response was not valid JSON` or `Model response was rejected` |
 | `500` | Any other unexpected error | `Internal server error` |
 
@@ -161,7 +162,7 @@ Each request logs its method, path (without the query string), final status and 
 SQLite through `better-sqlite3`. `openDatabase` in `server/src/db.ts`:
 
 1. Creates the `data/` directory if needed and opens `data/cases.db` (tests use `:memory:`).
-2. Runs `server/migrations/001_create_cases.sql`, which uses `CREATE TABLE IF NOT EXISTS` and `CREATE INDEX IF NOT EXISTS`, so running it on every start is safe. The migration path is relative to the current working directory, so start the server from the project root (the npm scripts do).
+2. Runs every `.sql` file in `server/migrations/` in file-name order (`001_create_cases.sql`, then `002_create_model_calls.sql`), as `runMigration()` does. Each file uses `CREATE TABLE IF NOT EXISTS` and `CREATE INDEX IF NOT EXISTS`, so running them all on every start is safe; there is no applied-migrations table. The migrations directory is resolved relative to the current working directory, so start the server from the project root (the npm scripts do).
 3. Inserts the 20 seed cases in one transaction, but only if the `cases` table is empty, so restarting never duplicates data.
 
 The `cases` table holds `id`, `clinic_id`, `species`, `patient_name`, `owner_name`, `owner_phone`, `radiology_findings`, `status` (constrained to `draft` or `final`) and `created_at`, plus nullable cache columns: `summary`, `follow_up_recommended`, `summary_model`, `summary_latency_ms`, `summary_input_tokens`, `summary_output_tokens` and `summary_created_at`. An index on `(clinic_id, created_at DESC)` supports the list query. Every query that reads or changes a case includes `clinic_id`.
